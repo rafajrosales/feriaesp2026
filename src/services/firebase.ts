@@ -2,17 +2,22 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getFirestore,
   initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   memoryLocalCache,
   Firestore,
   collection,
   doc,
   getDoc,
+  getDocFromCache,
   getDocFromServer,
   setDoc,
   getDocs,
   deleteDoc,
   query,
   where,
+  orderBy,
+  limit,
   serverTimestamp,
   writeBatch,
   onSnapshot,
@@ -51,14 +56,26 @@ function createFirestoreInstance(): Firestore {
     return initializeFirestore(
       app,
       {
-        localCache: memoryLocalCache(),
+        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
         experimentalForceLongPolling: true,
         ignoreUndefinedProperties: true
       },
       databaseId
     );
   } catch {
-    return getFirestore(app, databaseId);
+    try {
+      return initializeFirestore(
+        app,
+        {
+          localCache: memoryLocalCache(),
+          experimentalForceLongPolling: true,
+          ignoreUndefinedProperties: true
+        },
+        databaseId
+      );
+    } catch {
+      return getFirestore(app, databaseId);
+    }
   }
 }
 
@@ -112,11 +129,85 @@ export interface FirestoreErrorInfo {
   };
 }
 
+let quotaCooldownUntil = 0;
+const QUOTA_COOLDOWN_MS = 60 * 1000;
+
+export function isFirestoreQuotaError(error: unknown): boolean {
+  const text =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+      ? error
+      : JSON.stringify(error ?? '');
+  const lower = text.toLowerCase();
+  return (
+    lower.includes('quota limit exceeded') ||
+    lower.includes('quota exceeded') ||
+    lower.includes('resource-exhausted') ||
+    lower.includes('free daily read units')
+  );
+}
+
+export function markQuotaExceeded(): void {
+  quotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
+}
+
+export function clearQuotaCooldown(): void {
+  quotaCooldownUntil = 0;
+}
+
+export function isInQuotaCooldown(): boolean {
+  return Date.now() < quotaCooldownUntil;
+}
+
+export function getFirestoreUpgradeUrl(): string {
+  return `https://console.firebase.google.com/project/${encodeURIComponent(
+    FIREBASE_PROJECT_ID
+  )}/firestore/databases/${encodeURIComponent(
+    FIREBASE_DATABASE_ID
+  )}/data?openUpgradeDialog=true`;
+}
+
+export function formatFirebaseErrorForUser(rawError: unknown): {
+  isQuota: boolean;
+  title: string;
+  message: string;
+  upgradeUrl?: string;
+  pricingUrl?: string;
+} {
+  const raw =
+    rawError instanceof Error
+      ? rawError.message
+      : typeof rawError === 'string'
+      ? rawError
+      : String(rawError ?? '');
+
+  if (isFirestoreQuotaError(raw)) {
+    return {
+      isQuota: true,
+      title: 'Límite diario de lecturas gratuitas de Firestore alcanzado',
+      message:
+        'Se agotó temporalmente la cuota diaria de lecturas gratuitas (Spark / Free Tier) en Firebase Firestore. La cuota se restablece automáticamente al día siguiente. Mientras tanto, evita recargar repetidamente la página; la plataforma conservará en caché local los datos ya cargados.',
+      upgradeUrl: getFirestoreUpgradeUrl(),
+      pricingUrl: 'https://firebase.google.com/pricing#cloud-firestore'
+    };
+  }
+
+  return {
+    isQuota: false,
+    title: 'Error de sincronización con Base Única Firebase',
+    message: raw
+  };
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null
 ): never {
+  if (isFirestoreQuotaError(error)) {
+    markQuotaExceeded();
+  }
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -140,7 +231,7 @@ export function handleFirestoreError(
 
 let inFlightConnectionTest: Promise<boolean> | null = null;
 let lastConnectionResult: { ok: boolean; checkedAt: number } | null = null;
-const CONNECTION_CACHE_MS = 10000;
+const CONNECTION_CACHE_MS = 5 * 60 * 1000;
 
 async function checkFirestoreRestReachable(): Promise<boolean> {
   if (
@@ -161,8 +252,11 @@ async function checkFirestoreRestReachable(): Promise<boolean> {
     const timer = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(url, { method: 'GET', signal: controller.signal });
     clearTimeout(timer);
-    // 200, 403 (permission-denied), or 404 (not-found) all prove Firestore backend is reachable and configured
-    return res.status === 200 || res.status === 403 || res.status === 404;
+    // 200, 403 (permission-denied), 404 (not-found), or 429 (quota) all prove Firestore backend is reachable
+    if (res.status === 429) {
+      markQuotaExceeded();
+    }
+    return res.status === 200 || res.status === 403 || res.status === 404 || res.status === 429;
   } catch {
     return false;
   }
@@ -181,6 +275,10 @@ export async function testConnection(forceRefresh = false): Promise<boolean> {
     console.error('Please check your Firebase configuration.');
     lastConnectionResult = { ok: false, checkedAt: Date.now() };
     return false;
+  }
+  if (!forceRefresh && isInQuotaCooldown()) {
+    lastConnectionResult = { ok: true, checkedAt: Date.now() };
+    return true;
   }
   if (!forceRefresh && lastConnectionResult && Date.now() - lastConnectionResult.checkedAt < CONNECTION_CACHE_MS) {
     return lastConnectionResult.ok;
@@ -201,6 +299,11 @@ export async function testConnection(forceRefresh = false): Promise<boolean> {
       lastConnectionResult = { ok: true, checkedAt: Date.now() };
       return true;
     } catch (error) {
+      if (isFirestoreQuotaError(error)) {
+        markQuotaExceeded();
+        lastConnectionResult = { ok: true, checkedAt: Date.now() };
+        return true;
+      }
       const msg = error instanceof Error ? error.message : String(error);
       if (msg.includes('the client is offline') || msg === 'firestore-connection-timeout') {
         const restReachable = await checkFirestoreRestReachable();
@@ -278,16 +381,42 @@ export function isValidEmailDocIdClient(email: string): boolean {
   return email.length >= 3 && email.length <= 200 && EMAIL_DOC_ID_REGEX.test(email);
 }
 
+const docenteAccesoCache = new Map<string, { value: DocenteAcceso | null; cachedAt: number }>();
+const DOCENTE_ACCESO_CACHE_MS = 5 * 60 * 1000;
+
 export async function checkDocenteAcceso(user: User | null = auth.currentUser): Promise<DocenteAcceso | null> {
   if (!user || !user.emailVerified || !user.email) return null;
   const cleanEmail = normalizeDocenteEmail(user.email);
+  if (cleanEmail === BOOTSTRAPPED_ADMIN_EMAIL) return null;
   if (!isValidEmailDocIdClient(cleanEmail)) return null;
+
+  const cached = docenteAccesoCache.get(cleanEmail);
+  if (cached && Date.now() - cached.cachedAt < DOCENTE_ACCESO_CACHE_MS) {
+    return cached.value;
+  }
+  if (isInQuotaCooldown()) {
+    return cached?.value ?? null;
+  }
+
   try {
-    const snap = await getDocFromServer(doc(db, COLLECTIONS.DOCENTE_ACCESOS, cleanEmail));
-    if (!snap.exists()) return null;
-    return snap.data() as DocenteAcceso;
-  } catch {
-    return null;
+    const ref = doc(db, COLLECTIONS.DOCENTE_ACCESOS, cleanEmail);
+    let snap = null;
+    try {
+      snap = await getDocFromCache(ref);
+    } catch {
+      snap = null;
+    }
+    if (!snap) {
+      snap = await getDoc(ref);
+    }
+    const result = snap.exists() ? (snap.data() as DocenteAcceso) : null;
+    docenteAccesoCache.set(cleanEmail, { value: result, cachedAt: Date.now() });
+    return result;
+  } catch (err) {
+    if (isFirestoreQuotaError(err)) {
+      markQuotaExceeded();
+    }
+    return cached?.value ?? null;
   }
 }
 
@@ -299,7 +428,7 @@ export async function requireOnlineFirebase(requireAdmin = false): Promise<{ use
   if (!user || !user.emailVerified) {
     throw new Error('Se requiere iniciar sesión con una cuenta de Google verificada para acceder o guardar en la base única de Firebase.');
   }
-  const connected = await testConnection(true);
+  const connected = await testConnection(false);
   if (!connected) {
     throw new Error('No se pudo establecer conexión en línea con Cloud Firestore. Verifica tu red e intenta nuevamente.');
   }
@@ -329,6 +458,18 @@ function sanitizeForFirestore<T>(value: T): T {
   return value;
 }
 
+async function getCachedOrServerDoc(docRef: DocumentReference) {
+  try {
+    const cachedSnap = await getDocFromCache(docRef);
+    if (cachedSnap.exists()) {
+      return cachedSnap;
+    }
+  } catch {
+    // Cache miss; fall back to server/SDK getDoc
+  }
+  return getDoc(docRef);
+}
+
 async function prepareWritePayload(
   docRef: DocumentReference,
   rawData: Record<string, unknown>,
@@ -339,7 +480,7 @@ async function prepareWritePayload(
     throw new Error('Se requiere una cuenta Google verificada para guardar en Firestore.');
   }
 
-  const snap = await getDocFromServer(docRef);
+  const snap = await getCachedOrServerDoc(docRef);
   const existingData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
 
   const sanitized = sanitizeForFirestore(rawData);
@@ -374,7 +515,7 @@ export async function cloudCheckCurpAvailable(curp: string): Promise<{ available
   const cleanCurp = curp.trim().toUpperCase();
   const path = `${COLLECTIONS.CURP_REGISTRY}/${cleanCurp}`;
   try {
-    const snap = await getDocFromServer(doc(db, COLLECTIONS.CURP_REGISTRY, cleanCurp));
+    const snap = await getDoc(doc(db, COLLECTIONS.CURP_REGISTRY, cleanCurp));
     if (!snap.exists()) return { available: true };
     const data = snap.data();
     return {
@@ -391,7 +532,7 @@ export async function cloudCheckNumControlAvailable(numControl: string): Promise
   const cleanNC = numControl.trim();
   const path = `${COLLECTIONS.ESTUDIANTES}/${cleanNC}`;
   try {
-    const snap = await getDocFromServer(doc(db, COLLECTIONS.ESTUDIANTES, cleanNC));
+    const snap = await getCachedOrServerDoc(doc(db, COLLECTIONS.ESTUDIANTES, cleanNC));
     return { available: !snap.exists() };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -409,8 +550,8 @@ export async function cloudRegisterEstudianteAtomic(estudiante: Estudiante): Pro
 
   try {
     const [estSnap, curpSnap] = await Promise.all([
-      getDocFromServer(estRef),
-      getDocFromServer(curpRef)
+      getCachedOrServerDoc(estRef),
+      getCachedOrServerDoc(curpRef)
     ]);
 
     if (curpSnap.exists()) {
@@ -466,7 +607,7 @@ export async function cloudSaveEstudiante(estudiante: Estudiante): Promise<void>
   const path = `${COLLECTIONS.ESTUDIANTES}/${cleanNC}`;
 
   try {
-    const snap = await getDocFromServer(estRef);
+    const snap = await getCachedOrServerDoc(estRef);
     if (!snap.exists()) {
       await cloudRegisterEstudianteAtomic({ ...estudiante, turno: 'MATUTINO' });
       return;
@@ -501,7 +642,7 @@ export async function cloudDeleteEstudianteCascade(numControl: string, curp?: st
   try {
     let resolvedCurp = curp?.trim().toUpperCase();
     if (!resolvedCurp) {
-      const estSnap = await getDocFromServer(doc(db, COLLECTIONS.ESTUDIANTES, cleanNC));
+      const estSnap = await getCachedOrServerDoc(doc(db, COLLECTIONS.ESTUDIANTES, cleanNC));
       if (estSnap.exists() && typeof estSnap.data()?.curp === 'string') {
         resolvedCurp = estSnap.data().curp.trim().toUpperCase();
       }
@@ -591,8 +732,8 @@ export async function cloudSaveDocente(docente: DocenteAutorizado, previousEmail
 
   try {
     const [docSnap, accesoSnap] = await Promise.all([
-      getDocFromServer(docRef),
-      getDocFromServer(accesoRef)
+      getCachedOrServerDoc(docRef),
+      getCachedOrServerDoc(accesoRef)
     ]);
 
     const existingDocente = docSnap.exists() ? (docSnap.data() as Partial<DocenteAutorizado> & { createdAt?: unknown }) : null;
@@ -654,7 +795,7 @@ export async function cloudDeleteDocente(id: string): Promise<void> {
   const path = `${COLLECTIONS.DOCENTES}/${cleanId}`;
   const docRef = doc(db, COLLECTIONS.DOCENTES, cleanId);
   try {
-    const snap = await getDocFromServer(docRef);
+    const snap = await getCachedOrServerDoc(docRef);
     const email = snap.exists() ? normalizeDocenteEmail((snap.data() as Partial<DocenteAutorizado>).correo_institucional) : '';
     const batch = writeBatch(db);
     batch.delete(docRef);
@@ -734,16 +875,43 @@ export async function cloudSyncMissingDocenteAccesos(): Promise<void> {
 }
 
 export async function cloudFetchDocentes(): Promise<DocenteAutorizado[]> {
+  if (isInQuotaCooldown()) return [];
   try {
     const snap = await getDocs(collection(db, COLLECTIONS.DOCENTES));
-    return snap.docs.map(d => d.data() as DocenteAutorizado);
+    return snap.docs.map(d => {
+      const data = d.data() as DocenteAutorizado;
+      return { ...data, id: data.id || d.id };
+    });
   } catch (err) {
+    if (isFirestoreQuotaError(err)) {
+      markQuotaExceeded();
+    }
     console.warn('No se pudo cargar docentes de Firebase:', err);
     return [];
   }
 }
 
+export async function cloudFetchAccesosGoogle(maxDocs = 150): Promise<AccesoGoogle[]> {
+  await requireOnlineFirebase(true);
+  if (isInQuotaCooldown()) {
+    throw new Error('Cuota diaria gratuita de Firestore excedida temporalmente.');
+  }
+  const path = COLLECTIONS.ACCESOS_GOOGLE;
+  try {
+    const q = query(
+      collection(db, COLLECTIONS.ACCESOS_GOOGLE),
+      orderBy('ultimo_acceso', 'desc'),
+      limit(maxDocs)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map(d => d.data() as AccesoGoogle);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export async function cloudFetchFichas(): Promise<Record<string, FichaAcademiaReq>> {
+  if (isInQuotaCooldown()) return {};
   try {
     const snap = await getDocs(collection(db, COLLECTIONS.FICHAS));
     const dict: Record<string, FichaAcademiaReq> = {};
@@ -753,16 +921,23 @@ export async function cloudFetchFichas(): Promise<Record<string, FichaAcademiaRe
       if (id) dict[id] = data;
     });
     return dict;
-  } catch {
+  } catch (err) {
+    if (isFirestoreQuotaError(err)) {
+      markQuotaExceeded();
+    }
     return {};
   }
 }
 
 export async function cloudFetchOficio(): Promise<OficioCircular | null> {
+  if (isInQuotaCooldown()) return null;
   try {
     const snap = await getDoc(doc(db, COLLECTIONS.CONFIGURACION, CONFIG_OFICIO_ID));
     return snap.exists() ? (snap.data() as OficioCircular) : null;
-  } catch {
+  } catch (err) {
+    if (isFirestoreQuotaError(err)) {
+      markQuotaExceeded();
+    }
     return null;
   }
 }
@@ -1117,6 +1292,7 @@ export async function cloudRegistrarAccesoGoogle(
 ): Promise<void> {
   if (!user || !user.emailVerified || !user.email) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (isInQuotaCooldown()) return;
 
   const previous = inFlightAccesoByUid.get(user.uid) || Promise.resolve();
   const nextWrite = previous
@@ -1141,7 +1317,7 @@ export async function cloudRegistrarAccesoGoogle(
 
       let opType: OperationType = OperationType.WRITE;
       try {
-        const snap = await getDocFromServer(docRef);
+        const snap = await getCachedOrServerDoc(docRef);
         if (!snap.exists()) {
           opType = OperationType.CREATE;
           const baseCreate = sanitizeForFirestore({
@@ -1356,34 +1532,8 @@ export function subscribeAppDatabase(
     );
   }
 
-  if (isAdmin) {
-    unsubs.push(
-      onSnapshot(
-        collection(db, COLLECTIONS.DOCENTES),
-        snap => {
-          const list = snap.docs.map(d => d.data() as DocenteAutorizado);
-          callbacks.onDocentes(list);
-        },
-        err => handleListenerErr(COLLECTIONS.DOCENTES, err)
-      )
-    );
-    unsubs.push(
-      onSnapshot(
-        collection(db, COLLECTIONS.ACCESOS_GOOGLE),
-        snap => {
-          const list = snap.docs
-            .map(d => d.data() as AccesoGoogle)
-            .sort((a, b) => (b.ultimo_acceso || '').localeCompare(a.ultimo_acceso || ''));
-          callbacks.onAccesosGoogle(list);
-        },
-        err => handleListenerErr(COLLECTIONS.ACCESOS_GOOGLE, err)
-      )
-    );
-  } else {
-    callbacks.onDocentes([]);
-    callbacks.onAccesosGoogle([]);
-  }
-
+  // Docentes & Accesos Google are loaded on-demand (with local cache) instead of permanent
+  // boot-time onSnapshot listeners to protect Firestore daily read quota.
   return () => {
     unsubs.forEach(fn => fn());
   };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { 
   getEstudianteActivoNC, 
   setEstudianteActivoNC, 
@@ -12,6 +12,7 @@ import {
   connectOnlineDatabase,
   disconnectOnlineDatabase,
   registrarAccesoGoogleEnNube,
+  sincronizarBaseDeDatosCETis7,
   SesionUsuario
 } from './services/storage';
 import {
@@ -20,6 +21,8 @@ import {
   signOutFirebase,
   checkIsFirebaseAdmin,
   checkDocenteAcceso,
+  clearQuotaCooldown,
+  formatFirebaseErrorForUser,
   FIREBASE_PROJECT_ID
 } from './services/firebase';
 import type { User } from 'firebase/auth';
@@ -54,6 +57,7 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [syncActionError, setSyncActionError] = useState<string | null>(null);
+  const interactiveSignInRef = useRef<boolean>(false);
 
   const activeDocenteAcceso = dbSnapshot.docenteAcceso ?? checkedDocenteAcceso;
   const isAuthorizedDocente = Boolean(
@@ -92,6 +96,9 @@ export default function App() {
       if (!active) return;
       setFirebaseUser(user);
       if (user && user.emailVerified) {
+        if (interactiveSignInRef.current) {
+          return;
+        }
         void (async () => {
           const [adminFlag, docAcc] = await Promise.all([
             checkIsFirebaseAdmin(user),
@@ -139,6 +146,7 @@ export default function App() {
   }, [progresoActual.porcentaje_virtual, sesionActiva?.tipo, activeTab]);
 
   const handleGoogleSignIn = async () => {
+    interactiveSignInRef.current = true;
     setAuthLoading(true);
     setAuthError(null);
     setSyncActionError(null);
@@ -207,6 +215,7 @@ export default function App() {
         setAuthError(error instanceof Error ? error.message : 'No se pudo completar la autenticación con Google.');
       }
     } finally {
+      interactiveSignInRef.current = false;
       setAuthLoading(false);
     }
   };
@@ -368,23 +377,66 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-8">
         {/* Online-Only Firebase Connection / Error Status Banner */}
-        {(!dbSnapshot.online || dbSnapshot.syncError || syncActionError) && (
-          <div className="no-print mb-4 p-3.5 rounded-xl bg-red-50 border-2 border-red-300 text-red-950 flex items-start gap-2.5 text-xs shadow-xs">
-            {!dbSnapshot.online ? (
-              <WifiOff className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-            )}
-            <div className="flex-1">
-              <strong className="block font-bold">
-                {!dbSnapshot.online
-                  ? 'Sin conexión a Internet — Modo Offline Deshabilitado'
-                  : 'Error de sincronización con Base Única Firebase'}
-              </strong>
-              <span>{syncActionError || dbSnapshot.syncError || 'Conéctate a Internet para continuar trabajando en tiempo real con Firebase Firestore.'}</span>
+        {(!dbSnapshot.online || dbSnapshot.syncError || syncActionError) && (() => {
+          const rawErr = syncActionError || dbSnapshot.syncError;
+          const formatted = rawErr ? formatFirebaseErrorForUser(rawErr) : null;
+          return (
+            <div className="no-print mb-4 p-3.5 rounded-xl bg-red-50 border-2 border-red-300 text-red-950 flex items-start gap-2.5 text-xs shadow-xs">
+              {!dbSnapshot.online ? (
+                <WifiOff className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+              )}
+              <div className="flex-1 space-y-1.5">
+                <strong className="block font-bold">
+                  {!dbSnapshot.online
+                    ? 'Sin conexión a Internet — Modo Offline Deshabilitado'
+                    : formatted?.title || 'Error de sincronización con Base Única Firebase'}
+                </strong>
+                <p className="leading-relaxed">
+                  {!dbSnapshot.online
+                    ? 'Conéctate a Internet para continuar trabajando en tiempo real con Firebase Firestore.'
+                    : formatted?.message || 'Error al sincronizar con Firebase Firestore.'}
+                </p>
+                {dbSnapshot.online && formatted?.isQuota && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {formatted.upgradeUrl && (
+                      <a
+                        href={formatted.upgradeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded-lg bg-[#721B32] hover:bg-[#5b1528] text-white font-bold text-[11px] transition-colors"
+                      >
+                        Ampliar plan en Firebase Console
+                      </a>
+                    )}
+                    {formatted.pricingUrl && (
+                      <a
+                        href={formatted.pricingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-red-100 text-red-900 border border-red-300 font-semibold text-[11px] transition-colors"
+                      >
+                        Ver límites gratuitos (Spark)
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearQuotaCooldown();
+                        setSyncActionError(null);
+                        void sincronizarBaseDeDatosCETis7(true);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-red-100 text-red-900 border border-red-300 font-semibold text-[11px] transition-colors cursor-pointer"
+                    >
+                      Reintentar conexión
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {firebaseUser?.emailVerified && dbSnapshot.loading && !dbSnapshot.ready && (
           <div className="no-print mb-4 p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 flex items-center gap-2 text-xs">

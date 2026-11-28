@@ -8,7 +8,8 @@ import {
   cambiarEstatusDocente,
   cambiarNivelAccesoDocente,
   eliminarDocente,
-  sincronizarBaseDeDatosCETis7,
+  cargarDocentesEnNube,
+  cargarAccesosGoogleEnNube,
   subscribeDbStore,
   getDbStoreSnapshot,
   getSesionActiva
@@ -63,7 +64,8 @@ import {
   Plus,
   Film,
   Globe,
-  Clock
+  Clock,
+  RefreshCw
 } from 'lucide-react';
 import { MatriculaDashboard } from './MatriculaDashboard';
 
@@ -102,10 +104,23 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
 
   const [subTab, setSubTab] = useState<'tablero' | 'ficha' | 'circular' | 'padron' | 'docentes' | 'accesos'>('tablero');
   const [selectedAcademia, setSelectedAcademia] = useState<SpecialtyId>('programacion');
+  const [onDemandLoadError, setOnDemandLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!effectiveIsAdmin && (subTab === 'docentes' || subTab === 'accesos')) {
       setSubTab('tablero');
+      return;
+    }
+    if (!effectiveIsAdmin) return;
+    setOnDemandLoadError(null);
+    if (subTab === 'docentes') {
+      void cargarDocentesEnNube(false).then(res => {
+        if (!res.success && res.error) setOnDemandLoadError(res.error);
+      });
+    } else if (subTab === 'accesos') {
+      void cargarAccesosGoogleEnNube(false).then(res => {
+        if (!res.success && res.error) setOnDemandLoadError(res.error);
+      });
     }
   }, [effectiveIsAdmin, subTab]);
   
@@ -1898,8 +1913,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                           {evalVoc && (
                             <button
                               type="button"
-                              onClick={async () => {
-                                await sincronizarBaseDeDatosCETis7().catch(() => undefined);
+                              onClick={() => {
                                 const latestEval = getDbStoreSnapshot().evaluaciones[est.num_control] || evalVoc;
                                 setAlumnoInspeccionVocacional({
                                   estudiante: est,
@@ -1958,6 +1972,22 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={dbSnapshot.docentesLoading}
+                  onClick={() => {
+                    setOnDemandLoadError(null);
+                    void cargarDocentesEnNube(true).then(res => {
+                      if (!res.success && res.error) setOnDemandLoadError(res.error);
+                    });
+                  }}
+                  className="px-3 py-2 bg-stone-100 hover:bg-stone-200 disabled:opacity-60 text-stone-700 border border-stone-300 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  title="Consultar padrón actualizado desde Firebase"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-stone-600 ${dbSnapshot.docentesLoading ? 'animate-spin' : ''}`} />
+                  <span>{dbSnapshot.docentesLoading ? 'Actualizando...' : 'Actualizar Padrón'}</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => {
                     setModoInicialRespaldo('respaldar');
                     setMostrarModalRespaldo(true);
@@ -1992,6 +2022,13 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                 </button>
               </div>
             </div>
+
+            {onDemandLoadError && (
+              <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <span>{onDemandLoadError}</span>
+              </div>
+            )}
 
             <div className="mb-4 p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-950">
               <strong>Entrada para docentes en Dirección:</strong> Registra o edita el correo real de Google (ej. <span className="font-mono-code">profesor@gmail.com</span>) del maestro y asegúrate de que su estatus sea <strong>AUTORIZADO</strong>. Los cambios administrativos de la plataforma siguen reservados exclusivamente a <span className="font-mono-code font-bold">{BOOTSTRAPPED_ADMIN_EMAIL}</span>.
@@ -2525,15 +2562,38 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                   <strong className="font-mono-code text-[#721B32]">{BOOTSTRAPPED_ADMIN_EMAIL}</strong>.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleExportCSVAccesosGoogle}
-                className="px-3 py-2 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Exportar Bitácora (.CSV)</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={dbSnapshot.accesosLoading}
+                  onClick={() => {
+                    setOnDemandLoadError(null);
+                    void cargarAccesosGoogleEnNube(true).then(res => {
+                      if (!res.success && res.error) setOnDemandLoadError(res.error);
+                    });
+                  }}
+                  className="px-3 py-2 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 disabled:opacity-60 border border-stone-300 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${dbSnapshot.accesosLoading ? 'animate-spin' : ''}`} />
+                  <span>{dbSnapshot.accesosLoading ? 'Cargando...' : 'Actualizar Bitácora'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportCSVAccesosGoogle}
+                  className="px-3 py-2 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Exportar Bitácora (.CSV)</span>
+                </button>
+              </div>
             </div>
+
+            {onDemandLoadError && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <span>{onDemandLoadError}</span>
+              </div>
+            )}
 
             {!dbSnapshot.isAdmin ? (
               <div className="p-5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-950 flex items-start gap-3">

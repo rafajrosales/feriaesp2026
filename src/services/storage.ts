@@ -29,14 +29,14 @@ import {
   auth,
   checkDocenteAcceso,
   checkIsFirebaseAdmin,
+  clearQuotaCooldown,
   cloudCheckCurpAvailable,
   cloudCheckNumControlAvailable,
   cloudDeleteDocente,
   cloudDeleteEstudianteCascade,
   cloudEnsureInstitutionalDefaultsIfEmpty,
+  cloudFetchAccesosGoogle,
   cloudFetchDocentes,
-  cloudFetchFichas,
-  cloudFetchOficio,
   cloudRegisterEstudianteAtomic,
   cloudRegistrarAccesoGoogle,
   cloudSaveDocente,
@@ -50,7 +50,9 @@ import {
   cloudSyncMissingDocenteAccesos,
   cloudWipeDocentes,
   cloudWipeEstudiantes,
+  formatFirebaseErrorForUser,
   hasVerifiedFirebaseUser,
+  isInQuotaCooldown,
   isValidEmailDocIdClient,
   normalizeDocenteEmail,
   requireOnlineFirebase,
@@ -170,9 +172,21 @@ export interface OnlineDbState {
   oficio: OficioCircular;
   docentes: DocenteAutorizado[];
   accesosGoogle: AccesoGoogle[];
+  docentesLoading: boolean;
+  accesosLoading: boolean;
 }
 
 const DOCENTES_CACHE_KEY = 'cetis7_docentes_cache_v1';
+const DOCENTES_FETCH_TS_KEY = 'cetis7_docentes_fetch_ts_v1';
+const FICHAS_CACHE_KEY = 'cetis7_fichas_cache_v1';
+const OFICIO_CACHE_KEY = 'cetis7_oficio_cache_v1';
+const ADMIN_MAINTENANCE_TS_KEY = 'cetis7_admin_maintenance_ts_v1';
+const ACCESS_LOG_TS_PREFIX = 'cetis7_last_access_log_';
+
+const DOCENTES_TTL_MS = 10 * 60 * 1000;
+const ACCESOS_TTL_MS = 5 * 60 * 1000;
+const ADMIN_MAINTENANCE_TTL_MS = 24 * 60 * 60 * 1000;
+const ACCESS_LOG_THROTTLE_MS = 12 * 60 * 60 * 1000;
 
 export function getInitialDocentes(): DocenteAutorizado[] {
   if (typeof window === 'undefined') return [...DOCENTES_INICIALES];
@@ -205,6 +219,58 @@ export function persistDocentesCache(docentes: DocenteAutorizado[]): void {
   }
 }
 
+function getInitialFichas(): Record<string, FichaAcademiaReq> {
+  if (typeof window === 'undefined') return { ...FICHAS_ACADEMIA_DEFAULT };
+  try {
+    const raw = window.localStorage.getItem(FICHAS_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return { ...FICHAS_ACADEMIA_DEFAULT, ...parsed };
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return { ...FICHAS_ACADEMIA_DEFAULT };
+}
+
+function persistFichasCache(fichas: Record<string, FichaAcademiaReq>): void {
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(FICHAS_CACHE_KEY, JSON.stringify(fichas));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function getInitialOficio(): OficioCircular {
+  if (typeof window === 'undefined') return { ...OFICIO_CIRCULAR_DEFAULT };
+  try {
+    const raw = window.localStorage.getItem(OFICIO_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return { ...OFICIO_CIRCULAR_DEFAULT, ...parsed };
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return { ...OFICIO_CIRCULAR_DEFAULT };
+}
+
+function persistOficioCache(oficio: OficioCircular): void {
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(OFICIO_CACHE_KEY, JSON.stringify(oficio));
+    } catch {
+      // ignore
+    }
+  }
+}
+
 const initialDbState: OnlineDbState = {
   online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
   connected: false,
@@ -218,18 +284,20 @@ const initialDbState: OnlineDbState = {
   estudiantes: [],
   evaluaciones: {},
   progresos: {},
-  fichas: { ...FICHAS_ACADEMIA_DEFAULT },
-  oficio: { ...OFICIO_CIRCULAR_DEFAULT },
+  fichas: getInitialFichas(),
+  oficio: getInitialOficio(),
   docentes: getInitialDocentes(),
-  accesosGoogle: []
+  accesosGoogle: [],
+  docentesLoading: false,
+  accesosLoading: false
 };
 
 let dbState: OnlineDbState = { ...initialDbState };
 const storeListeners = new Set<() => void>();
 let activeUnsubscribe: (() => void) | null = null;
-let publicHydrationStarted = false;
 let connectedUserUid: string | null = null;
 let inFlightConnect: { key: string; promise: Promise<ResultadoSyncBD> } | null = null;
+let lastAccesosFetchAt = 0;
 
 function emitStoreChange() {
   storeListeners.forEach(listener => listener());
@@ -241,44 +309,14 @@ function updateDbState(patch: Partial<OnlineDbState>) {
 }
 
 export function iniciarSuscripcionPublica(): void {
+  // Hydrate solely from localStorage/defaults on boot; live Firestore listeners
+  // attach once authenticated to avoid duplicate reads exhausting free daily quota.
   if (typeof window === 'undefined') return;
-  if (publicHydrationStarted) return;
-  publicHydrationStarted = true;
-
-  void Promise.all([
-    cloudFetchDocentes().catch(() => [] as DocenteAutorizado[]),
-    cloudFetchFichas().catch(() => ({} as Record<string, FichaAcademiaReq>)),
-    cloudFetchOficio().catch(() => null)
-  ]).then(([cloudList, cloudFichas, cloudOficio]) => {
-    const patch: Partial<OnlineDbState> = {};
-
-    if (cloudList && cloudList.length > 0) {
-      const map = new Map<string, DocenteAutorizado>();
-      DOCENTES_INICIALES.forEach(d => map.set(d.id, d));
-      cloudList.forEach(d => {
-        if (d && d.id) map.set(d.id, d);
-      });
-      const merged = Array.from(map.values());
-      patch.docentes = merged;
-      persistDocentesCache(merged);
-    }
-
-    if (cloudFichas && Object.keys(cloudFichas).length > 0) {
-      patch.fichas = { ...FICHAS_ACADEMIA_DEFAULT, ...cloudFichas };
-    }
-
-    if (cloudOficio) {
-      patch.oficio = cloudOficio;
-    }
-
-    if (Object.keys(patch).length > 0) {
-      updateDbState(patch);
-    }
+  updateDbState({
+    docentes: getInitialDocentes(),
+    fichas: getInitialFichas(),
+    oficio: getInitialOficio()
   });
-}
-
-if (typeof window !== 'undefined') {
-  iniciarSuscripcionPublica();
 }
 
 export function subscribeDbStore(listener: () => void): () => void {
@@ -295,7 +333,7 @@ export function getDbStoreSnapshot(): OnlineDbState {
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     updateDbState({ online: true, syncError: null });
-    void testConnection(true).then(ok => updateDbState({ connected: ok }));
+    void testConnection(false).then(ok => updateDbState({ connected: ok }));
   });
   window.addEventListener('offline', () => {
     updateDbState({
@@ -313,20 +351,94 @@ export function disconnectOnlineDatabase(): void {
   }
   connectedUserUid = null;
   inFlightConnect = null;
+  lastAccesosFetchAt = 0;
   if (typeof window !== 'undefined') {
     window.sessionStorage.removeItem(SESSION_KEYS.AUTH_LOGGED_UID);
   }
   updateDbState({
     ...initialDbState,
     docentes: getInitialDocentes(),
+    fichas: getInitialFichas(),
+    oficio: getInitialOficio(),
     online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true
   });
+}
+
+export async function cargarDocentesEnNube(force = false): Promise<{ success: boolean; error?: string }> {
+  if (typeof window !== 'undefined' && !force) {
+    const tsRaw = window.localStorage.getItem(DOCENTES_FETCH_TS_KEY);
+    const ts = tsRaw ? Number(tsRaw) : 0;
+    if (ts && Date.now() - ts < DOCENTES_TTL_MS && dbState.docentes.length > 0) {
+      return { success: true };
+    }
+  }
+  if (isInQuotaCooldown()) {
+    return {
+      success: false,
+      error: formatFirebaseErrorForUser('Quota exceeded').message
+    };
+  }
+  updateDbState({ docentesLoading: true });
+  try {
+    const cloudList = await cloudFetchDocentes();
+    if (cloudList && cloudList.length > 0) {
+      const map = new Map<string, DocenteAutorizado>();
+      DOCENTES_INICIALES.forEach(d => map.set(d.id, d));
+      cloudList.forEach(d => {
+        if (d && d.id) map.set(d.id, d);
+      });
+      const merged = Array.from(map.values());
+      persistDocentesCache(merged);
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(DOCENTES_FETCH_TS_KEY, String(Date.now()));
+      }
+      updateDbState({ docentes: merged, docentesLoading: false });
+    } else {
+      updateDbState({ docentesLoading: false });
+    }
+    return { success: true };
+  } catch (err) {
+    updateDbState({ docentesLoading: false });
+    return {
+      success: false,
+      error: formatFirebaseErrorForUser(err).message
+    };
+  }
+}
+
+export async function cargarAccesosGoogleEnNube(force = false): Promise<{ success: boolean; error?: string }> {
+  if (!dbState.isAdmin || !hasVerifiedFirebaseUser()) {
+    return { success: false, error: 'Se requiere sesión de administrador verificada.' };
+  }
+  if (!force && lastAccesosFetchAt > 0 && Date.now() - lastAccesosFetchAt < ACCESOS_TTL_MS) {
+    return { success: true };
+  }
+  if (isInQuotaCooldown()) {
+    return {
+      success: false,
+      error: formatFirebaseErrorForUser('Quota exceeded').message
+    };
+  }
+  updateDbState({ accesosLoading: true });
+  try {
+    const list = await cloudFetchAccesosGoogle(150);
+    lastAccesosFetchAt = Date.now();
+    updateDbState({ accesosGoogle: list, accesosLoading: false });
+    return { success: true };
+  } catch (err) {
+    updateDbState({ accesosLoading: false });
+    return {
+      success: false,
+      error: formatFirebaseErrorForUser(err).message
+    };
+  }
 }
 
 export async function connectOnlineDatabase(
   user: User,
   isAdmin: boolean,
-  docenteAcceso: DocenteAcceso | null = null
+  docenteAcceso: DocenteAcceso | null = null,
+  forceRefresh = false
 ): Promise<ResultadoSyncBD> {
   if (!user || !user.emailVerified) {
     disconnectOnlineDatabase();
@@ -359,8 +471,9 @@ export async function connectOnlineDatabase(
     };
   }
 
-  // Re-attach cleanly if user or direction access level changed or not yet connected
+  // Re-attach only if user or direction access level changed, not yet connected, or explicitly forced
   if (
+    !forceRefresh &&
     activeUnsubscribe &&
     connectedUserUid === user.uid &&
     dbState.isAdmin === isAdmin &&
@@ -380,7 +493,7 @@ export async function connectOnlineDatabase(
   }
 
   const connectKey = `${user.uid}:${isAdmin ? 'admin' : hasDirectionAccess ? 'docente' : 'user'}`;
-  if (inFlightConnect && inFlightConnect.key === connectKey) {
+  if (!forceRefresh && inFlightConnect && inFlightConnect.key === connectKey) {
     return inFlightConnect.promise;
   }
 
@@ -399,7 +512,7 @@ export async function connectOnlineDatabase(
       docenteAcceso
     });
 
-    const reachable = await testConnection(true);
+    const reachable = await testConnection(forceRefresh);
     if (!reachable) {
       const msg = 'No se pudo conectar con la base de datos única en Firebase Firestore.';
       updateDbState({ connected: false, loading: false, syncError: msg });
@@ -416,11 +529,21 @@ export async function connectOnlineDatabase(
       };
     }
 
-    if (isAdmin) {
-      await cloudEnsureInstitutionalDefaultsIfEmpty(FICHAS_ACADEMIA_DEFAULT, OFICIO_CIRCULAR_DEFAULT).catch(err => {
-        console.warn('No se pudieron verificar defaults institucionales:', err);
-      });
-      void cloudSyncMissingDocenteAccesos();
+    if (isAdmin && !isInQuotaCooldown()) {
+      const lastMaintRaw =
+        typeof window !== 'undefined' ? window.localStorage.getItem(ADMIN_MAINTENANCE_TS_KEY) : null;
+      const lastMaint = lastMaintRaw ? Number(lastMaintRaw) : 0;
+      const shouldRunMaintenance = forceRefresh || !lastMaint || Date.now() - lastMaint >= ADMIN_MAINTENANCE_TTL_MS;
+
+      if (shouldRunMaintenance) {
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem(ADMIN_MAINTENANCE_TS_KEY, String(Date.now()));
+        }
+        await cloudEnsureInstitutionalDefaultsIfEmpty(FICHAS_ACADEMIA_DEFAULT, OFICIO_CIRCULAR_DEFAULT).catch(err => {
+          console.warn('No se pudieron verificar defaults institucionales:', err);
+        });
+        void cloudSyncMissingDocenteAccesos();
+      }
     }
 
     activeUnsubscribe = subscribeAppDatabase(user, isAdmin, hasDirectionAccess, {
@@ -468,6 +591,7 @@ export async function connectOnlineDatabase(
             };
           }
         }
+        persistFichasCache(merged);
         updateDbState({
           connected: true,
           fichas: merged,
@@ -475,9 +599,11 @@ export async function connectOnlineDatabase(
         });
       },
       onOficio: oficio => {
+        const resolved = oficio || { ...OFICIO_CIRCULAR_DEFAULT };
+        persistOficioCache(resolved);
         updateDbState({
           connected: true,
-          oficio: oficio || { ...OFICIO_CIRCULAR_DEFAULT },
+          oficio: resolved,
           lastSyncAt: new Date().toISOString()
         });
       },
@@ -545,7 +671,7 @@ export interface ResultadoSyncBD {
   error?: string;
 }
 
-export async function sincronizarBaseDeDatosCETis7(): Promise<ResultadoSyncBD> {
+export async function sincronizarBaseDeDatosCETis7(forceRefresh = false): Promise<ResultadoSyncBD> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) {
     return {
@@ -557,11 +683,14 @@ export async function sincronizarBaseDeDatosCETis7(): Promise<ResultadoSyncBD> {
       syncedAt: new Date().toISOString()
     };
   }
+  if (forceRefresh) {
+    clearQuotaCooldown();
+  }
   const [isAdmin, docAcceso] = await Promise.all([
     checkIsFirebaseAdmin(user),
     checkDocenteAcceso(user)
   ]);
-  return connectOnlineDatabase(user, isAdmin, docAcceso);
+  return connectOnlineDatabase(user, isAdmin, docAcceso, forceRefresh);
 }
 
 // ---------------------------------------------------------------------
@@ -1117,13 +1246,35 @@ export async function registrarAccesoGoogleEnNube(
   metodo: AccesoGoogleEvento['metodo'] = 'login_interactivo'
 ): Promise<void> {
   if (!user || !user.emailVerified) return;
+  if (isInQuotaCooldown()) return;
+
   if (typeof window !== 'undefined') {
     const alreadyLogged = window.sessionStorage.getItem(SESSION_KEYS.AUTH_LOGGED_UID);
-    if (metodo === 'sesion_activa' && alreadyLogged === user.uid) return;
+    if (alreadyLogged === user.uid) return;
+
+    if (metodo === 'sesion_activa') {
+      try {
+        const lastLogRaw = window.localStorage.getItem(`${ACCESS_LOG_TS_PREFIX}${user.uid}`);
+        const lastLogAt = lastLogRaw ? Number(lastLogRaw) : 0;
+        if (lastLogAt && Date.now() - lastLogAt < ACCESS_LOG_THROTTLE_MS) {
+          window.sessionStorage.setItem(SESSION_KEYS.AUTH_LOGGED_UID, user.uid);
+          return;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
     window.sessionStorage.setItem(SESSION_KEYS.AUTH_LOGGED_UID, user.uid);
   }
   try {
     await cloudRegistrarAccesoGoogle(user, isAdminFlag, metodo);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(`${ACCESS_LOG_TS_PREFIX}${user.uid}`, String(Date.now()));
+      } catch {
+        // ignore
+      }
+    }
   } catch (error) {
     if (typeof window !== 'undefined') {
       window.sessionStorage.removeItem(SESSION_KEYS.AUTH_LOGGED_UID);
@@ -1365,10 +1516,12 @@ export async function autenticarDocentePorClave(
 
   const isMasterKey = CLAVES_MAESTRAS_AUTORIZADAS.includes(cleanClave);
 
-  // Sync latest docentes from Firestore if in-memory list doesn't have custom records yet
+  // Sync latest docentes from Firestore only if in-memory list doesn't have custom records yet
   let currentDocentes = getDocentes();
-  if (currentDocentes.length <= DOCENTES_INICIALES.length) {
+  let fetchedFromCloudThisCall = false;
+  if (currentDocentes.length <= DOCENTES_INICIALES.length && !isInQuotaCooldown()) {
     try {
+      fetchedFromCloudThisCall = true;
       const fetched = await cloudFetchDocentes();
       if (fetched && fetched.length > 0) {
         const map = new Map<string, DocenteAutorizado>();
@@ -1422,7 +1575,7 @@ export async function autenticarDocentePorClave(
 
   let found = findTeacher(currentDocentes);
 
-  if (!found) {
+  if (!found && !fetchedFromCloudThisCall && !isInQuotaCooldown()) {
     try {
       const fresh = await cloudFetchDocentes();
       if (fresh && fresh.length > 0) {
@@ -1831,6 +1984,8 @@ export async function restaurarDesdeRespaldoJSON(jsonString: string): Promise<{
 
     if (Array.isArray(data.datos.docentes)) {
       await cloudSeedDocentesList(docentes);
+      updateDbState({ docentes });
+      persistDocentesCache(docentes);
     }
 
     if (data.datos.fichas && typeof data.datos.fichas === 'object') {
@@ -1879,8 +2034,12 @@ export async function reiniciarSoloDocentes(modo: 'iniciales' | 'limpiar'): Prom
   await requireOnlineFirebase(true);
   if (modo === 'iniciales') {
     await cloudSeedDocentesList(DOCENTES_INICIALES);
+    updateDbState({ docentes: [...DOCENTES_INICIALES] });
+    persistDocentesCache([...DOCENTES_INICIALES]);
   } else {
     await cloudWipeDocentes();
+    updateDbState({ docentes: [] });
+    persistDocentesCache([]);
   }
 }
 

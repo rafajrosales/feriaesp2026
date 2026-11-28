@@ -10,9 +10,14 @@ import {
   setSesionActiva,
   setEstudianteActivoNC,
   SesionUsuario,
-  autenticarDocentePorClave
+  autenticarDocentePorClave,
+  sincronizarBaseDeDatosCETis7
 } from '../services/storage';
-import { cloudCheckCurpAvailable, cloudCheckNumControlAvailable } from '../services/firebase';
+import {
+  cloudCheckCurpAvailable,
+  clearQuotaCooldown,
+  formatFirebaseErrorForUser
+} from '../services/firebase';
 import {
   UserPlus,
   CheckCircle2,
@@ -491,12 +496,42 @@ export const MandatoryRegistrationGate: React.FC<MandatoryRegistrationGateProps>
                   </div>
                 )}
 
-                {(authError || dbSnapshot.syncError) && (
-                  <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-900 flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                    <span className="font-medium">{authError || dbSnapshot.syncError}</span>
-                  </div>
-                )}
+                {(authError || dbSnapshot.syncError) && (() => {
+                  const formatted = formatFirebaseErrorForUser(authError || dbSnapshot.syncError);
+                  return (
+                    <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-900 flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                      <div className="flex-1 space-y-1.5">
+                        <div className="font-bold">{formatted.title}</div>
+                        <div className="font-medium leading-relaxed">{formatted.message}</div>
+                        {formatted.isQuota && (
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            {formatted.upgradeUrl && (
+                              <a
+                                href={formatted.upgradeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2.5 py-1 rounded bg-[#721B32] hover:bg-[#5b1528] text-white font-bold text-[11px]"
+                              >
+                                Ampliar plan en Firebase Console
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                clearQuotaCooldown();
+                                void sincronizarBaseDeDatosCETis7(true);
+                              }}
+                              className="px-2.5 py-1 rounded bg-white hover:bg-red-100 text-red-900 border border-red-300 font-semibold text-[11px] cursor-pointer"
+                            >
+                              Reintentar conexión
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 

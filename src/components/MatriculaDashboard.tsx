@@ -46,7 +46,7 @@ export const MatriculaDashboard: React.FC = () => {
       if (promptAuth && !hasVerifiedFirebaseUser()) {
         await signInWithGooglePopup();
       }
-      const res = await sincronizarBaseDeDatosCETis7();
+      const res = await sincronizarBaseDeDatosCETis7(true);
       setSyncStatus(res);
     } finally {
       setSyncingBD(false);
