@@ -14,6 +14,7 @@ import {
   evaluarTestVocacional40,
   guardarEvaluacionVocacionalEnBD
 } from '../services/storage';
+import { formatFirebaseErrorForUser } from '../services/firebase';
 import { VocationalRadar } from './VocationalRadar';
 import { VocationalResultDetails } from './VocationalResultDetails';
 import {
@@ -151,7 +152,7 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
   return (
     <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-xs">
       {/* Header */}
-      <div className="p-5 border-b border-stone-200 bg-stone-50/70">
+      <div className="p-3.5 sm:p-5 border-b border-stone-200 bg-stone-50/70">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg bg-[#721B32]/10 text-[#721B32] flex items-center justify-center shrink-0">
@@ -161,7 +162,7 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
               <span className="text-xs uppercase tracking-wider text-stone-500 font-semibold">
                 Instrumento Oficial CETis No. 7 · 40 Reactivos
               </span>
-              <h3 className="text-lg font-bold text-stone-900">
+              <h3 className="text-base sm:text-lg font-bold text-stone-900">
                 Test de Orientación Vocacional — Elige tu especialidad de bachillerato
               </h3>
             </div>
@@ -175,7 +176,7 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
                 setParteActiva(1);
                 setPantalla('cuestionario');
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-white border border-stone-300 rounded-md hover:bg-stone-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-white border border-stone-300 rounded-md hover:bg-stone-50 transition-colors whitespace-nowrap cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Aplicar Test Nuevamente
@@ -186,7 +187,7 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
 
       {/* Screen 1: Introduction */}
       {pantalla === 'intro' && (
-        <div className="p-6 max-w-4xl mx-auto space-y-6">
+        <div className="p-3.5 sm:p-6 max-w-4xl mx-auto space-y-5 sm:space-y-6">
           <div className="border border-stone-200 rounded-xl p-5 bg-stone-50/50 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-200 pb-3">
               <div>
@@ -249,9 +250,9 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
 
       {/* Screen 2: 4-Part Questionnaire */}
       {pantalla === 'cuestionario' && (
-        <div className="p-5 sm:p-6 max-w-4xl mx-auto space-y-6">
+        <div className="p-3.5 sm:p-6 max-w-4xl mx-auto space-y-5 sm:space-y-6">
           {/* Global Progress + 4 Parts Navigation */}
-          <div className="space-y-3 bg-stone-50 p-4 rounded-xl border border-stone-200">
+          <div className="space-y-3 bg-stone-50 p-3.5 sm:p-4 rounded-xl border border-stone-200">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <span className="font-bold text-stone-800">
                 Avance General del Cuestionario
@@ -278,8 +279,11 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
                   <button
                     key={parte.id}
                     type="button"
-                    onClick={() => setParteActiva(parte.id)}
-                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                    onClick={() => {
+                      setParteActiva(parte.id);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className={`min-h-[44px] p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                       isActive
                         ? 'bg-[#721B32] text-white border-[#721B32] shadow-xs'
                         : isComplete
@@ -346,7 +350,7 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
                         key={op.letra}
                         type="button"
                         onClick={() => seleccionarRespuesta(pregunta.id, op.letra)}
-                        className={`w-full text-left p-3 rounded-lg text-xs sm:text-sm transition-all border cursor-pointer ${
+                        className={`w-full min-h-[48px] text-left p-3 rounded-lg text-xs sm:text-sm transition-all border cursor-pointer ${
                           isSelected
                             ? 'bg-[#721B32]/8 border-[#721B32] text-stone-950 font-medium shadow-2xs ring-1 ring-[#721B32]/30'
                             : 'bg-stone-50/60 border-stone-200 text-stone-700 hover:bg-stone-100 hover:border-stone-300'
@@ -385,15 +389,28 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
             </div>
           )}
 
-          {estadoSyncBD && !estadoSyncBD.syncedToCloud && estadoSyncBD.error && (
-            <div className="p-3 bg-red-50 border border-red-300 rounded-lg text-xs text-red-900 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-              <div>
-                <strong className="block">No se pudo guardar en la base única de Firebase:</strong>
-                <span>{estadoSyncBD.error}</span>
+          {estadoSyncBD && !estadoSyncBD.syncedToCloud && estadoSyncBD.error && (() => {
+            const errFormatted = formatFirebaseErrorForUser(estadoSyncBD.error);
+            return (
+              <div className="p-3 bg-red-50 border border-red-300 rounded-lg text-xs text-red-900 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <div className="space-y-1 min-w-0">
+                  <strong className="block">{errFormatted.isQuota ? errFormatted.title : 'No se pudo guardar en la base única de Firebase:'}</strong>
+                  <span className="block break-words">{errFormatted.message}</span>
+                  {errFormatted.isQuota && errFormatted.upgradeUrl && (
+                    <a
+                      href={errFormatted.upgradeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block font-bold underline text-[#721B32]"
+                    >
+                      Revisar estado de Firebase →
+                    </a>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Footer Navigation */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-stone-200">
@@ -401,8 +418,11 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
               {parteActiva > 1 ? (
                 <button
                   type="button"
-                  onClick={() => setParteActiva((parteActiva - 1) as ParteVocacionalId)}
-                  className="px-4 py-2 text-xs font-medium text-stone-700 hover:text-stone-950 border border-stone-300 rounded-lg hover:bg-stone-50 flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => {
+                    setParteActiva((parteActiva - 1) as ParteVocacionalId);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-medium text-stone-700 hover:text-stone-950 border border-stone-300 rounded-lg hover:bg-stone-50 flex items-center gap-1.5 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   Parte {parteActiva - 1}
@@ -411,7 +431,7 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
                 <button
                   type="button"
                   onClick={() => setPantalla('intro')}
-                  className="px-4 py-2 text-xs font-medium text-stone-600 hover:text-stone-900 border border-stone-200 rounded-lg hover:bg-stone-50 cursor-pointer"
+                  className="min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-medium text-stone-600 hover:text-stone-900 border border-stone-200 rounded-lg hover:bg-stone-50 cursor-pointer"
                 >
                   Ver Instrucciones
                 </button>
@@ -426,7 +446,7 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
                   setParteActiva((parteActiva + 1) as ParteVocacionalId);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className={`px-5 py-2.5 text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors ${
+                className={`min-h-[44px] sm:min-h-0 px-5 py-2.5 text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors ${
                   faltantesParteActual.length === 0
                     ? 'bg-[#721B32] text-white hover:bg-[#5b1528] cursor-pointer'
                     : 'bg-stone-200 text-stone-400 cursor-not-allowed'
@@ -440,7 +460,7 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
                 type="button"
                 disabled={preguntasFaltantesGlobales.length > 0 || guardandoBD}
                 onClick={handleFinalizarYGuardar}
-                className={`px-5 py-2.5 text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors ${
+                className={`min-h-[44px] sm:min-h-0 px-5 py-2.5 text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors ${
                   preguntasFaltantesGlobales.length === 0 && !guardandoBD
                     ? 'bg-emerald-700 text-white hover:bg-emerald-800 cursor-pointer shadow-xs'
                     : 'bg-stone-200 text-stone-400 cursor-not-allowed'
@@ -465,7 +485,7 @@ export const VocationalDiagnostic: React.FC<VocationalDiagnosticProps> = ({
 
       {/* Screen 3: Results Display */}
       {pantalla === 'resultado' && evaluacionActual && (
-        <div className="p-6 space-y-6">
+        <div className="p-3.5 sm:p-6 space-y-5 sm:space-y-6">
           {/* Top Confirmation Banner */}
           <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-center gap-3">

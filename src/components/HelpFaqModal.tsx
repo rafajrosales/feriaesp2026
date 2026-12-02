@@ -228,15 +228,12 @@ export const HelpFaqModal: React.FC<HelpFaqModalProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [openFaqId, setOpenFaqId] = useState<string | null>(null);
 
-  if (!isOpen) return null;
-
-  const toggleFaq = (id: string) => {
-    setOpenFaqId(openFaqId === id ? null : id);
-  };
-
-  const handlePrint = () => {
-    window.print();
-  };
+  React.useEffect(() => {
+    if (isOpen) {
+      setActiveTab(defaultTab);
+      setSearchTerm('');
+    }
+  }, [isOpen, defaultTab]);
 
   // Filter FAQs based on activeTab and searchTerm
   const currentFaqs = useMemo(() => {
@@ -252,9 +249,19 @@ export const HelpFaqModal: React.FC<HelpFaqModalProps> = ({
     );
   }, [activeTab, searchTerm]);
 
+  if (!isOpen) return null;
+
+  const toggleFaq = (id: string) => {
+    setOpenFaqId(openFaqId === id ? null : id);
+  };
+
+  const handlePrint = () => {
+    window.print();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-stone-900/70 backdrop-blur-sm animate-fade-in">
-      <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden text-stone-900">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 md:p-6 bg-stone-900/70 backdrop-blur-sm animate-fade-in">
+      <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 w-full max-w-4xl max-h-[94dvh] flex flex-col overflow-hidden text-stone-900">
         
         {/* Modal Header */}
         <div className="bg-[#721B32] text-white p-4 sm:p-5 flex items-center justify-between shrink-0 shadow-sm">
@@ -298,7 +305,7 @@ export const HelpFaqModal: React.FC<HelpFaqModalProps> = ({
           <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
             <button
               onClick={() => { setActiveTab('fundamentacion'); setSearchTerm(''); }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+              className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                 activeTab === 'fundamentacion'
                   ? 'bg-[#721B32] text-white shadow-xs'
                   : 'bg-white text-stone-700 hover:bg-stone-200 border border-stone-300'
@@ -310,7 +317,7 @@ export const HelpFaqModal: React.FC<HelpFaqModalProps> = ({
 
             <button
               onClick={() => { setActiveTab('docentes'); setSearchTerm(''); }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+              className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                 activeTab === 'docentes'
                   ? 'bg-[#721B32] text-white shadow-xs'
                   : 'bg-white text-stone-700 hover:bg-stone-200 border border-stone-300'
@@ -322,7 +329,7 @@ export const HelpFaqModal: React.FC<HelpFaqModalProps> = ({
 
             <button
               onClick={() => { setActiveTab('alumnos'); setSearchTerm(''); }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+              className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                 activeTab === 'alumnos'
                   ? 'bg-[#721B32] text-white shadow-xs'
                   : 'bg-white text-stone-700 hover:bg-stone-200 border border-stone-300'
@@ -342,7 +349,7 @@ export const HelpFaqModal: React.FC<HelpFaqModalProps> = ({
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 placeholder="Buscar pregunta o palabra..."
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#721B32] focus:outline-none"
+                className="w-full pl-9 pr-3 py-2 sm:py-1.5 text-base sm:text-xs bg-white border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#721B32] focus:outline-none"
               />
             </div>
           )}

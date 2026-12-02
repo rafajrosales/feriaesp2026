@@ -135,6 +135,29 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidEstadisticaAlumno(data) {
+      return data.keys().hasAll([
+          'num_control', 'nombre_completo', 'grupo', 'turno',
+          'tutor_verificado', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'num_control', 'nombre_completo', 'grupo', 'turno',
+          'tutor_nombre', 'tutor_parentesco',
+          'tutor_verificado', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.num_control) && data.num_control.size() >= 4 && data.num_control.size() <= 64
+        && data.nombre_completo is string && data.nombre_completo.size() >= 2 && data.nombre_completo.size() <= 150
+        && data.grupo is string && data.grupo.size() >= 1 && data.grupo.size() <= 20
+        && data.turno is string && data.turno == 'MATUTINO'
+        && (!('tutor_nombre' in data) || (data.tutor_nombre is string && data.tutor_nombre.size() >= 1 && data.tutor_nombre.size() <= 150))
+        && (!('tutor_parentesco' in data) || (data.tutor_parentesco is string && data.tutor_parentesco in ['Padre', 'Madre', 'Tutor Legal']))
+        && data.tutor_verificado is bool
+        && isValidId(data.ownerUid)
+        && (data.ownerUid == request.auth.uid || isAdmin())
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidCurpRegistry(data) {
       return data.keys().hasAll(['curp', 'num_control', 'ownerUid', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['curp', 'num_control', 'ownerUid', 'createdAt', 'updatedAt'])
@@ -425,6 +448,40 @@ service cloud.firestore {
       allow delete: if isValidId(numControl) && isAdmin();
     }
 
+    match /estadisticas_alumnos/{numControl} {
+      allow get: if isValidId(numControl);
+      allow list: if true;
+      allow create: if isValidId(numControl)
+        && isVerifiedUser()
+        && isValidEstadisticaAlumno(incoming())
+        && incoming().num_control == numControl
+        && (
+          (incoming().ownerUid == request.auth.uid && (
+            exists(/databases/$(database)/documents/estudiantes/$(numControl)) ||
+            existsAfter(/databases/$(database)/documents/estudiantes/$(numControl))
+          )) || isAdmin()
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(numControl)
+        && isVerifiedUser()
+        && isValidEstadisticaAlumno(incoming())
+        && incoming().num_control == existing().num_control
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(existing().ownerUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nombre_completo', 'grupo', 'turno', 'tutor_nombre', 'tutor_parentesco', 'tutor_verificado', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(numControl) && isAdmin();
+    }
+
     match /curp_registry/{curp} {
       allow get: if isValidId(curp) && isVerifiedUser();
       allow list: if isAdmin();
@@ -443,8 +500,8 @@ service cloud.firestore {
     }
 
     match /evaluaciones/{numControl} {
-      allow get: if isValidId(numControl) && ((resource == null && isVerifiedUser()) || isOwner(existing().ownerUid) || isAdmin() || isAuthorizedDocente());
-      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin() || isAuthorizedDocente();
+      allow get: if isValidId(numControl);
+      allow list: if true;
       allow create: if isValidId(numControl)
         && isVerifiedUser()
         && isValidEvaluacion(incoming())
@@ -480,8 +537,8 @@ service cloud.firestore {
     }
 
     match /progresos/{numControl} {
-      allow get: if isValidId(numControl) && ((resource == null && isVerifiedUser()) || isOwner(existing().ownerUid) || isAdmin() || isAuthorizedDocente());
-      allow list: if (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) || isAdmin() || isAuthorizedDocente();
+      allow get: if isValidId(numControl);
+      allow list: if true;
       allow create: if isValidId(numControl)
         && isVerifiedUser()
         && isValidProgreso(incoming())

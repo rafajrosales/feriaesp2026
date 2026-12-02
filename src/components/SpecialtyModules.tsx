@@ -52,6 +52,12 @@ export const SpecialtyModules: React.FC<SpecialtyModulesProps> = ({
 
   const [selectedId, setSelectedId] = useState<SpecialtyId>(sugeridaId || 'programacion');
   const [activeTab, setActiveTab] = useState<'curricular' | 'video' | 'proyectos' | 'quiz'>('curricular');
+
+  useEffect(() => {
+    if (sugeridaId) {
+      setSelectedId(sugeridaId);
+    }
+  }, [sugeridaId]);
   
   // Quiz & Gallery states
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
@@ -113,7 +119,12 @@ export const SpecialtyModules: React.FC<SpecialtyModulesProps> = ({
       setQuizAnswers({});
     }
     setQuizSubmitted(currentProgress.quiz_aprobado || (currentProgress.puntaje_maximo ?? 0) > 0);
-  }, [selectedId]);
+  }, [
+    selectedId,
+    currentProgress.quiz_aprobado,
+    currentProgress.puntaje_maximo,
+    currentProgress.respuestas_detalle
+  ]);
 
   const handleTabChange = (tab: 'curricular' | 'video' | 'proyectos' | 'quiz') => {
     setActiveTab(tab);
@@ -242,7 +253,7 @@ export const SpecialtyModules: React.FC<SpecialtyModulesProps> = ({
       </div>
 
       {/* Main Specialty Content */}
-      <div className="p-6">
+      <div className="p-3.5 sm:p-6">
         {/* Banner with executive summary */}
         <div className="mb-6 pb-6 border-b border-stone-200">
           <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
@@ -393,7 +404,7 @@ export const SpecialtyModules: React.FC<SpecialtyModulesProps> = ({
         <div className="flex items-center gap-1 border-b border-stone-200 pb-px mb-6 overflow-x-auto text-xs font-medium">
           <button
             onClick={() => handleTabChange('curricular')}
-            className={`px-4 py-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+            className={`min-h-[44px] sm:min-h-0 px-3.5 sm:px-4 py-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'curricular'
                 ? 'border-[#721B32] text-[#721B32] font-semibold'
                 : 'border-transparent text-stone-600 hover:text-stone-900'
@@ -404,7 +415,7 @@ export const SpecialtyModules: React.FC<SpecialtyModulesProps> = ({
           </button>
           <button
             onClick={() => handleTabChange('video')}
-            className={`px-4 py-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+            className={`min-h-[44px] sm:min-h-0 px-3.5 sm:px-4 py-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'video'
                 ? 'border-[#721B32] text-[#721B32] font-semibold'
                 : 'border-transparent text-stone-600 hover:text-stone-900'
@@ -415,7 +426,7 @@ export const SpecialtyModules: React.FC<SpecialtyModulesProps> = ({
           </button>
           <button
             onClick={() => handleTabChange('proyectos')}
-            className={`px-4 py-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+            className={`min-h-[44px] sm:min-h-0 px-3.5 sm:px-4 py-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'proyectos'
                 ? 'border-[#721B32] text-[#721B32] font-semibold'
                 : 'border-transparent text-stone-600 hover:text-stone-900'
@@ -426,7 +437,7 @@ export const SpecialtyModules: React.FC<SpecialtyModulesProps> = ({
           </button>
           <button
             onClick={() => handleTabChange('quiz')}
-            className={`px-4 py-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+            className={`min-h-[44px] sm:min-h-0 px-3.5 sm:px-4 py-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'quiz'
                 ? 'border-[#721B32] text-[#721B32] font-semibold'
                 : 'border-transparent text-stone-600 hover:text-stone-900'
@@ -727,7 +738,7 @@ export const SpecialtyModules: React.FC<SpecialtyModulesProps> = ({
             </div>
 
             {/* SECCIÓN 2: Galería con videos o fotos de los trabajos realizados por los alumnos */}
-            <div className="bg-stone-50 rounded-2xl p-6 border border-stone-200 space-y-6">
+            <div className="bg-stone-50 rounded-2xl p-3.5 sm:p-6 border border-stone-200 space-y-5 sm:space-y-6">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-stone-200">
                 <div>
                   <span className="text-[10px] font-mono-code uppercase tracking-wider text-[#721B32] font-bold block mb-0.5">
@@ -893,8 +904,8 @@ export const SpecialtyModules: React.FC<SpecialtyModulesProps> = ({
 
             {/* Lightbox / Media Viewer Modal */}
             {activeLightboxItem && (
-              <div className="fixed inset-0 z-50 bg-stone-950/80 backdrop-blur-xs flex items-center justify-center p-4">
-                <div className="bg-stone-900 text-white rounded-2xl max-w-4xl w-full overflow-hidden shadow-2xl border border-stone-800 flex flex-col max-h-[90vh]">
+              <div className="fixed inset-0 z-50 bg-stone-950/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
+                <div className="bg-stone-900 text-white rounded-2xl max-w-4xl w-full overflow-hidden shadow-2xl border border-stone-800 flex flex-col max-h-[94dvh]">
                   {/* Modal Header */}
                   <div className="p-4 bg-stone-950 border-b border-stone-800 flex items-center justify-between gap-3">
                     <div>
@@ -1172,7 +1183,7 @@ export const SpecialtyModules: React.FC<SpecialtyModulesProps> = ({
                                     key={optIdx}
                                     type="button"
                                     onClick={() => handleSelectQuizOption(q.id, optIdx)}
-                                    className={`w-full text-left p-3 rounded-lg text-xs md:text-sm border transition-all cursor-pointer ${itemClass}`}
+                                    className={`w-full min-h-[48px] text-left p-3 rounded-lg text-xs md:text-sm border transition-all cursor-pointer ${itemClass}`}
                                   >
                                     <div className="flex items-start gap-2.5">
                                       <span className="w-5 h-5 rounded-full border border-stone-400 flex items-center justify-center shrink-0 text-xs font-semibold uppercase">
@@ -1225,11 +1236,11 @@ export const SpecialtyModules: React.FC<SpecialtyModulesProps> = ({
       {infografiaZoomOpen && currentSpecialty.infografia_url && (
         <div
           onClick={() => setInfografiaZoomOpen(false)}
-          className="fixed inset-0 z-50 bg-stone-950/85 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-stone-950/85 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-stone-900 rounded-2xl max-w-5xl w-full overflow-hidden shadow-2xl border border-stone-700 flex flex-col max-h-[92vh]"
+            className="bg-stone-900 rounded-2xl max-w-5xl w-full overflow-hidden shadow-2xl border border-stone-700 flex flex-col max-h-[94dvh]"
           >
             <div className="p-3 sm:p-4 bg-stone-950 border-b border-stone-800 flex items-center justify-between gap-3 text-white">
               <h4 className="text-sm sm:text-base font-bold truncate">

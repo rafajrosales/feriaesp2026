@@ -24,6 +24,7 @@ import {
   reiniciarSoloDocentes,
   RespaldoCompletoCETis7
 } from '../services/storage';
+import { formatFirebaseErrorForUser } from '../services/firebase';
 
 interface BackupAndResetModalProps {
   isOpen: boolean;
@@ -187,7 +188,7 @@ export const BackupAndResetModal: React.FC<BackupAndResetModalProps> = ({
       } catch (err: unknown) {
         setStatusMessage({
           type: 'error',
-          text: err instanceof Error ? err.message : 'Error al restaurar respaldo en Firebase.'
+          text: formatFirebaseErrorForUser(err).message
         });
       } finally {
         setIsProcessing(false);
@@ -233,7 +234,7 @@ export const BackupAndResetModal: React.FC<BackupAndResetModalProps> = ({
     } catch (err: unknown) {
       setStatusMessage({
         type: 'error',
-        text: `Ocurrió un error al procesar el reinicio en Firebase: ${err instanceof Error ? err.message : 'Error desconocido'}`
+        text: `Ocurrió un error al procesar el reinicio en Firebase: ${formatFirebaseErrorForUser(err).message}`
       });
     } finally {
       setIsProcessing(false);
@@ -292,11 +293,11 @@ export const BackupAndResetModal: React.FC<BackupAndResetModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="bg-white border-b border-stone-200 px-4 sm:px-6 pt-2 shrink-0">
-          <div className="flex items-center gap-2">
+        <div className="bg-white border-b border-stone-200 px-3 sm:px-6 pt-2 shrink-0 overflow-x-auto">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-max">
             <button
               onClick={() => { setActiveTab('respaldar'); setStatusMessage(null); }}
-              className={`pb-2.5 px-3 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+              className={`min-h-[44px] pb-2.5 px-3 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 activeTab === 'respaldar'
                   ? 'border-[#721B32] text-[#721B32]'
                   : 'border-transparent text-stone-500 hover:text-stone-800'
@@ -307,7 +308,7 @@ export const BackupAndResetModal: React.FC<BackupAndResetModalProps> = ({
             </button>
             <button
               onClick={() => { setActiveTab('reiniciar'); setStatusMessage(null); }}
-              className={`pb-2.5 px-3 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+              className={`min-h-[44px] pb-2.5 px-3 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 activeTab === 'reiniciar'
                   ? 'border-red-600 text-red-700'
                   : 'border-transparent text-stone-500 hover:text-stone-800'
@@ -318,7 +319,7 @@ export const BackupAndResetModal: React.FC<BackupAndResetModalProps> = ({
             </button>
             <button
               onClick={() => { setActiveTab('restaurar'); setStatusMessage(null); }}
-              className={`pb-2.5 px-3 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+              className={`min-h-[44px] pb-2.5 px-3 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 activeTab === 'restaurar'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-stone-500 hover:text-stone-800'
@@ -617,7 +618,7 @@ export const BackupAndResetModal: React.FC<BackupAndResetModalProps> = ({
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                     <span>Respaldo reconocido:</span>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-stone-700 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-stone-700 pt-1">
                     <div>
                       <span className="text-stone-500">Plantel:</span> {previewRespaldo.plantel}
                     </div>

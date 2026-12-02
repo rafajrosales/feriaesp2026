@@ -80,7 +80,10 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
 }) => {
   const dbSnapshot = useSyncExternalStore(subscribeDbStore, getDbStoreSnapshot);
   const sesionActiva = getSesionActiva();
-  const effectiveIsAdmin = isAdminProp ?? dbSnapshot.isAdmin;
+  const isPasswordReadOnlySession = Boolean(
+    sesionActiva?.tipo === 'docente' && (sesionActiva.soloLectura || sesionActiva.docenteId)
+  );
+  const effectiveIsAdmin = !isPasswordReadOnlySession && (isAdminProp ?? dbSnapshot.isAdmin);
   const docenteDeSesion = sesionActiva?.docenteId
     ? dbSnapshot.docentes.find(d => d.id === sesionActiva.docenteId)
     : (sesionActiva?.tipo === 'docente'
@@ -100,7 +103,9 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
     } : null
   );
 
-  const effectiveIsEditor = effectiveIsAdmin || (effectiveDocenteAcceso?.nivel_acceso === 'editor') || (sesionActiva?.tipo === 'docente' && sesionActiva.esEditor === true);
+  const effectiveIsEditor = !isPasswordReadOnlySession && (
+    effectiveIsAdmin || (effectiveDocenteAcceso?.nivel_acceso === 'editor')
+  );
 
   const [subTab, setSubTab] = useState<'tablero' | 'ficha' | 'circular' | 'padron' | 'docentes' | 'accesos'>('tablero');
   const [selectedAcademia, setSelectedAcademia] = useState<SpecialtyId>('programacion');
@@ -585,7 +590,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
         `"${e.grupo}"`,
         `"MATUTINO"`,
         `"${e.tutor?.nombre_tutor || 'No asignado'}"`,
-        `"${e.tutor?.correo_tutor || 'No asignado'}"`,
+        `"${e.tutor?.correo_tutor || (isPasswordReadOnlySession ? 'Dato confidencial' : 'No asignado')}"`,
         `"${e.tutor?.verificado ? 'SI (FIRMADO)' : 'NO (PENDIENTE)'}"`,
         `"${prog.porcentaje_virtual}%"`,
         `"${prog.promedio_cuestionarios}"`,
@@ -904,7 +909,11 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
             </div>
             <div className="text-xs text-blue-950 space-y-1">
               <div className="flex flex-wrap items-center gap-2 text-[10px] uppercase font-bold text-blue-800 tracking-wider">
-                <span>Acceso Docente Autorizado · Perfil Lector</span>
+                <span>
+                  {isPasswordReadOnlySession
+                    ? 'Acceso vía Dirección (Nombre y Contraseña) · Solo Consulta'
+                    : 'Acceso Docente Autorizado · Perfil Lector'}
+                </span>
                 <span>•</span>
                 <span>{effectiveDocenteAcceso?.rol || 'Personal Académico'}</span>
                 {effectiveDocenteAcceso?.academia && (
@@ -920,7 +929,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                 Modo Consulta / Lector — {effectiveDocenteAcceso?.nombre_completo || sesionActiva?.nombre || 'Docente CETis No. 7'}
               </h3>
               <p className="text-xs text-blue-900 leading-relaxed">
-                Puedes consultar el tablero de matrícula, resultados del test vocacional, fichas de academia, circular DGETI, padrón estudiantil y descargar reportes. Para solicitar permisos de edición técnica, contacta a Dirección Académica (<strong className="font-mono-code">{BOOTSTRAPPED_ADMIN_EMAIL}</strong>).
+                Tienes acceso completo de lectura para consultar el tablero de matrícula, estadísticas del Test Vocacional (40 reactivos) y Cuestionarios de las 4 especialidades, fichas de academia, circular DGETI, padrón estudiantil y reportes CSV. <strong>No está permitido modificar ni eliminar información.</strong> Para solicitar edición administrativa, contacta a Dirección (<strong className="font-mono-code">{BOOTSTRAPPED_ADMIN_EMAIL}</strong>).
               </p>
             </div>
           </div>
@@ -999,13 +1008,13 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
           </div>
 
           {/* Standardized Form Preview / Editor */}
-          <div className="bg-white rounded-2xl border-2 border-stone-300 p-8 max-w-4xl mx-auto shadow-sm print-shadow-none print-border print-break-inside-avoid">
+          <div className="bg-white rounded-2xl border-2 border-stone-300 p-4 sm:p-8 max-w-4xl mx-auto shadow-sm print-shadow-none print-border print-break-inside-avoid">
             {/* Form Header */}
             <div className="border-b-2 border-stone-800 pb-3 text-center space-y-1 font-mono-code">
               <div className="text-[11px] text-stone-600 font-bold uppercase">
                 CETis No. 7 "MIGUEL LERDO DE TEJADA" | FERIA DE ESPECIALIDADES 2026
               </div>
-              <h2 className="text-base font-extrabold text-stone-900 tracking-wide uppercase">
+              <h2 className="text-sm sm:text-base font-extrabold text-stone-900 tracking-wide uppercase">
                 FICHA DE REGISTRO DE CONTENIDOS Y ACTIVIDADES DE ACADEMIA
               </h2>
             </div>
@@ -1026,7 +1035,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                       const updated = { ...currentFicha, nombre_especialidad: e.target.value };
                       setFichas(prev => ({ ...prev, [selectedAcademia]: updated }));
                     }}
-                    className="w-full p-2 text-xs border border-stone-300 rounded bg-stone-50 font-medium"
+                    className="w-full p-2.5 sm:p-2 text-base sm:text-xs border border-stone-300 rounded bg-stone-50 font-medium"
                   />
                 </div>
                 <div>
@@ -1039,7 +1048,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                       const updated = { ...currentFicha, presidente_academia: e.target.value };
                       setFichas(prev => ({ ...prev, [selectedAcademia]: updated }));
                     }}
-                    className="w-full p-2 text-xs border border-stone-300 rounded bg-stone-50 font-medium"
+                    className="w-full p-2.5 sm:p-2 text-base sm:text-xs border border-stone-300 rounded bg-stone-50 font-medium"
                   />
                 </div>
               </div>
@@ -1053,7 +1062,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                     const updated = { ...currentFicha, integrantes_academia: e.target.value.split(',').map(s => s.trim()) };
                     setFichas(prev => ({ ...prev, [selectedAcademia]: updated }));
                   }}
-                  className="w-full p-2 text-xs border border-stone-300 rounded bg-stone-50"
+                  className="w-full p-2.5 sm:p-2 text-base sm:text-xs border border-stone-300 rounded bg-stone-50"
                 />
               </div>
             </div>
@@ -1076,7 +1085,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                     const updated = { ...currentFicha, resumen_ejecutivo: e.target.value };
                     setFichas(prev => ({ ...prev, [selectedAcademia]: updated }));
                   }}
-                  className="w-full p-2 text-xs border border-stone-300 rounded bg-stone-50"
+                  className="w-full p-2.5 sm:p-2 text-base sm:text-xs border border-stone-300 rounded bg-stone-50"
                 />
               </div>
 
@@ -1657,17 +1666,21 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                   {currentFicha.banco_reactivos.length === 0 && (
                     <div className="text-center py-8 bg-white border border-dashed border-stone-300 rounded-xl p-4">
                       <p className="text-xs font-bold text-stone-700">No hay reactivos registrados en esta academia aún.</p>
-                      <p className="text-[11px] text-stone-500 mt-1">
-                        Haz clic en "+ Nuevo Reactivo" para agregar preguntas o en "Restablecer" para cargar las oficiales.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={handleAbrirNuevoReactivo}
-                        className="mt-3 px-3 py-1.5 bg-[#721B32] text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        Agregar Primer Reactivo
-                      </button>
+                      {effectiveIsEditor && (
+                        <>
+                          <p className="text-[11px] text-stone-500 mt-1">
+                            Haz clic en &quot;+ Nuevo Reactivo&quot; para agregar preguntas o en &quot;Restablecer&quot; para cargar las oficiales.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleAbrirNuevoReactivo}
+                            className="mt-3 px-3 py-1.5 bg-[#721B32] text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Agregar Primer Reactivo
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1675,7 +1688,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
             </div>
 
             {/* Official Signatures */}
-            <div className="pt-8 border-t border-stone-300 grid grid-cols-2 gap-8 text-center text-xs">
+            <div className="pt-8 border-t border-stone-300 grid grid-cols-1 sm:grid-cols-2 gap-8 text-center text-xs">
               <div className="space-y-1">
                 <div className="border-b border-stone-400 w-44 mx-auto mb-2"></div>
                 <div className="font-bold text-stone-900">{currentFicha.presidente_academia}</div>
@@ -1694,13 +1707,13 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
       {/* Subtab 3: Circular Oficial DGETI */}
       {subTab === 'circular' && (
         <div className="space-y-6">
-          <div className="no-print bg-white p-4 rounded-xl border border-stone-200 flex items-center justify-between">
+          <div className="no-print bg-white p-3.5 sm:p-4 rounded-xl border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <span className="text-xs text-stone-600 font-medium">Documento normativo emitido por la Subdirección Académica del plantel</span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {effectiveIsEditor && (
                 <button
                   onClick={handleSaveOficio}
-                  className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors flex items-center gap-1.5"
+                  className="min-h-[44px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
                   Guardar Oficio
@@ -1708,7 +1721,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
               )}
               <button
                 onClick={() => window.print()}
-                className="px-3 py-1.5 text-xs font-semibold text-stone-700 bg-white border border-stone-300 rounded-lg hover:bg-stone-50 transition-colors flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold text-stone-700 bg-white border border-stone-300 rounded-lg hover:bg-stone-50 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
                 Imprimir Circular
@@ -1717,14 +1730,14 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
           </div>
 
           {/* Official Letterhead Circular */}
-          <div className="bg-white rounded-2xl border-2 border-stone-300 p-10 max-w-3xl mx-auto shadow-sm print-shadow-none print-border print-break-inside-avoid">
+          <div className="bg-white rounded-2xl border-2 border-stone-300 p-4 sm:p-10 max-w-3xl mx-auto shadow-sm print-shadow-none print-border print-break-inside-avoid">
             {/* SEP / SEMS / DGETI Letterhead */}
             <div className="border-b-2 border-[#721B32] pb-4 mb-6">
-              <div className="flex items-center justify-between text-xs font-bold text-stone-700">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] sm:text-xs font-bold text-stone-700">
                 <span>SECRETARÍA DE EDUCACIÓN PÚBLICA</span>
                 <span>SUBSECRETARÍA DE EDUCACIÓN MEDIA SUPERIOR</span>
               </div>
-              <div className="flex items-center justify-between text-xs font-semibold text-stone-600 mt-1">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] sm:text-xs font-semibold text-stone-600 mt-1">
                 <span>DGETI CIUDAD DE MÉXICO</span>
                 <span>PLANTEL CETis No. 7 "MIGUEL LERDO DE TEJADA"</span>
               </div>
@@ -1785,7 +1798,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                 placeholder="Buscar por nombre o Núm. Control..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="px-3 py-1.5 text-xs border border-stone-300 rounded-lg w-full sm:w-64 bg-stone-50 focus:bg-white"
+                className="px-3 py-2 sm:py-1.5 text-base sm:text-xs border border-stone-300 rounded-lg w-full sm:w-64 bg-stone-50 focus:bg-white"
               />
               <span className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-amber-50 text-amber-900 border border-amber-200 whitespace-nowrap">
                 Turno Matutino
@@ -1793,7 +1806,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
               <select
                 value={filterGrupo}
                 onChange={e => setFilterGrupo(e.target.value)}
-                className="px-2.5 py-1.5 text-xs border border-stone-300 rounded-lg bg-stone-50 font-mono-code"
+                className="px-2.5 py-2 sm:py-1.5 text-base sm:text-xs border border-stone-300 rounded-lg bg-stone-50 font-mono-code"
               >
                 <option value="TODOS">Todos los Grupos (1°A - 1°H)</option>
                 {GRUPOS_PRIMER_SEMESTRE.map(grupo => (
@@ -1805,7 +1818,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
               <select
                 value={filterTutor}
                 onChange={e => setFilterTutor(e.target.value)}
-                className="px-2.5 py-1.5 text-xs border border-stone-300 rounded-lg bg-stone-50"
+                className="px-2.5 py-2 sm:py-1.5 text-base sm:text-xs border border-stone-300 rounded-lg bg-stone-50"
               >
                 <option value="TODOS">Firma Tutor: Todos</option>
                 <option value="VERIFICADOS">✓ Tutores Firmados</option>
@@ -1847,6 +1860,12 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
             </div>
           </div>
 
+          {isPasswordReadOnlySession && filteredEstudiantes.some(e => e.grupo === 'Pendiente de sincronización') && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-2.5 text-xs">
+              Algunos registros antiguos están pendientes de sincronización de nombre/grupo. Se completarán automáticamente en cuanto ingrese un administrador o el estudiante a la plataforma.
+            </div>
+          )}
+
           {/* Table */}
           <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-xs">
             <div className="overflow-x-auto">
@@ -1874,14 +1893,23 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                         <td className="p-3 font-mono-code font-bold text-stone-900">{est.num_control}</td>
                         <td className="p-3">
                           <div className="font-medium text-stone-900">{est.nombre_completo}</div>
-                          {est.telefono_alumno && (
+                          {!isPasswordReadOnlySession && est.telefono_alumno && (
                             <div className="text-[10px] text-stone-500 font-mono-code">Tel: {est.telefono_alumno}</div>
                           )}
                         </td>
                         <td className="p-3 text-stone-600 font-mono-code">{est.grupo} · Matutino</td>
                         <td className="p-3">
-                          <div className="font-medium text-stone-900">{est.tutor?.nombre_tutor || 'No asignado'}</div>
-                          <div className="font-mono-code text-[11px] text-stone-500">{est.tutor?.correo_tutor || 'Sin correo'}</div>
+                          <div className="font-medium text-stone-900">
+                            {est.tutor?.nombre_tutor || 'No asignado'}
+                            {est.tutor?.parentesco && est.tutor?.nombre_tutor && est.tutor.nombre_tutor !== 'Pendiente de sincronización' ? (
+                              <span className="text-[10px] font-normal text-stone-500"> ({est.tutor.parentesco})</span>
+                            ) : null}
+                          </div>
+                          {est.tutor?.correo_tutor ? (
+                            <div className="font-mono-code text-[11px] text-stone-500">{est.tutor.correo_tutor}</div>
+                          ) : !isPasswordReadOnlySession ? (
+                            <div className="font-mono-code text-[11px] text-stone-500">Sin correo</div>
+                          ) : null}
                           <div className="mt-1">
                             {isTutorOk ? (
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
@@ -2304,15 +2332,15 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                   placeholder="Buscar docente por nombre o RFC..."
                   value={searchDocente}
                   onChange={e => setSearchDocente(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 border border-stone-300 rounded-lg bg-stone-50 focus:bg-white focus:outline-none"
+                  className="w-full pl-8 pr-3 py-2 sm:py-1.5 text-base sm:text-xs border border-stone-300 rounded-lg bg-stone-50 focus:bg-white focus:outline-none"
                 />
-                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2.5" />
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3 sm:top-2.5" />
               </div>
 
               <select
                 value={filterDocenteAcademia}
                 onChange={e => setFilterDocenteAcademia(e.target.value)}
-                className="px-2.5 py-1.5 border border-stone-300 rounded-lg bg-stone-50"
+                className="px-2.5 py-2 sm:py-1.5 text-base sm:text-xs border border-stone-300 rounded-lg bg-stone-50"
               >
                 <option value="TODAS">Todas las Academias</option>
                 <option value="programacion">Programación</option>
@@ -2325,7 +2353,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
               <select
                 value={filterDocenteEstatus}
                 onChange={e => setFilterDocenteEstatus(e.target.value)}
-                className="px-2.5 py-1.5 border border-stone-300 rounded-lg bg-stone-50"
+                className="px-2.5 py-2 sm:py-1.5 text-base sm:text-xs border border-stone-300 rounded-lg bg-stone-50"
               >
                 <option value="TODOS">Todos los Estatus</option>
                 <option value="AUTORIZADO">✓ AUTORIZADOS</option>
@@ -2656,14 +2684,14 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                       value={searchAccesos}
                       onChange={e => setSearchAccesos(e.target.value)}
                       placeholder="Buscar por correo Gmail, nombre o UID..."
-                      className="w-full pl-8 pr-3 py-1.5 text-xs border border-stone-300 rounded-lg bg-stone-50 focus:bg-white"
+                      className="w-full pl-8 pr-3 py-2 sm:py-1.5 text-base sm:text-xs border border-stone-300 rounded-lg bg-stone-50 focus:bg-white"
                     />
                   </div>
                   <div className="flex items-center gap-2">
                     <select
                       value={filterAccesosOrigen}
                       onChange={e => setFilterAccesosOrigen(e.target.value as 'TODOS' | 'VERCEL' | 'AISTUDIO' | 'ADMIN')}
-                      className="px-2.5 py-1.5 text-xs border border-stone-300 rounded-lg bg-stone-50"
+                      className="px-2.5 py-2 sm:py-1.5 text-base sm:text-xs border border-stone-300 rounded-lg bg-stone-50"
                     >
                       <option value="TODOS">Todos los orígenes</option>
                       <option value="VERCEL">Solo feriac7.vercel.app</option>
@@ -2790,10 +2818,10 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
 
       {/* Modal para Crear / Editar Reactivo del Banco de Preguntas */}
       {modalReactivoOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-xl w-full shadow-2xl border border-stone-200 overflow-hidden my-6 animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-stone-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-xl w-full shadow-2xl border border-stone-200 overflow-hidden my-auto max-h-[94dvh] flex flex-col animate-in fade-in zoom-in-95 duration-150">
             {/* Modal Header */}
-            <div className="p-4 sm:p-5 bg-gradient-to-r from-stone-900 to-[#721B32] text-white flex items-center justify-between gap-3">
+            <div className="p-4 sm:p-5 bg-gradient-to-r from-stone-900 to-[#721B32] text-white flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center font-bold text-sm">
                   {editandoReactivoIndex === null ? '+' : <Edit3 className="w-4 h-4" />}
@@ -2817,7 +2845,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
             </div>
 
             {/* Modal Form */}
-            <form onSubmit={handleGuardarReactivoSubmit} className="p-4 sm:p-6 space-y-4 text-xs">
+            <form onSubmit={handleGuardarReactivoSubmit} className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto flex-1">
               {reactivoError && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-800 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
@@ -2835,7 +2863,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                   value={reactivoPregunta}
                   onChange={e => setReactivoPregunta(e.target.value)}
                   placeholder="Ej: ¿Cuál es el objetivo principal de la especialidad de Programación en el CETis No. 7?"
-                  className="w-full p-2.5 text-xs sm:text-sm border border-stone-300 rounded-lg bg-stone-50 focus:bg-white focus:ring-1 focus:ring-[#721B32] font-medium"
+                  className="w-full p-2.5 text-base sm:text-sm border border-stone-300 rounded-lg bg-stone-50 focus:bg-white focus:ring-1 focus:ring-[#721B32] font-medium"
                   required
                 />
               </div>
@@ -2901,7 +2929,7 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                             setReactivoOpciones(updated);
                           }}
                           placeholder={`Opción ${letra.toUpperCase()}...`}
-                          className="flex-1 p-2 text-xs border border-stone-300 rounded-lg bg-white"
+                          className="flex-1 p-2.5 sm:p-2 text-base sm:text-xs border border-stone-300 rounded-lg bg-white min-w-0"
                         />
 
                         {/* Remove option button (if > 2) */}
@@ -2947,22 +2975,22 @@ export const AcademicDirection: React.FC<AcademicDirectionProps> = ({
                   value={reactivoExplicacion}
                   onChange={e => setReactivoExplicacion(e.target.value)}
                   placeholder="Explica brevemente por qué esta es la respuesta correcta para que el alumno aprenda al resolver el quiz."
-                  className="w-full p-2 text-xs border border-stone-300 rounded-lg bg-stone-50 focus:bg-white"
+                  className="w-full p-2.5 sm:p-2 text-base sm:text-xs border border-stone-300 rounded-lg bg-stone-50 focus:bg-white"
                 />
               </div>
 
               {/* Modal Buttons */}
-              <div className="pt-3 border-t border-stone-200 flex items-center justify-end gap-2">
+              <div className="pt-3 border-t border-stone-200 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setModalReactivoOpen(false)}
-                  className="px-4 py-2 border border-stone-300 rounded-xl text-stone-700 font-semibold hover:bg-stone-50 cursor-pointer"
+                  className="min-h-[44px] sm:min-h-0 px-4 py-2 border border-stone-300 rounded-xl text-stone-700 font-semibold hover:bg-stone-50 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-[#721B32] hover:bg-[#5b1528] text-white rounded-xl font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  className="min-h-[44px] sm:min-h-0 px-4 py-2 bg-[#721B32] hover:bg-[#5b1528] text-white rounded-xl font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>{editandoReactivoIndex === null ? 'Guardar Reactivo' : 'Actualizar Reactivo'}</span>

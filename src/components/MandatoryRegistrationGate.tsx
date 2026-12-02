@@ -47,6 +47,7 @@ interface MandatoryRegistrationGateProps {
   docenteAcceso?: DocenteAcceso | null;
   isAuthorizedDocente?: boolean;
   onGoogleSignIn?: () => Promise<void> | void;
+  onGoogleSignInRedirect?: () => Promise<void> | void;
   onGoogleSignOut?: () => Promise<void> | void;
   onEnterAsGoogleAdmin?: () => void;
   onEnterAsDocente?: () => void;
@@ -62,6 +63,7 @@ export const MandatoryRegistrationGate: React.FC<MandatoryRegistrationGateProps>
   docenteAcceso = null,
   isAuthorizedDocente = false,
   onGoogleSignIn,
+  onGoogleSignInRedirect,
   onGoogleSignOut,
   onEnterAsGoogleAdmin,
   onEnterAsDocente,
@@ -106,15 +108,15 @@ export const MandatoryRegistrationGate: React.FC<MandatoryRegistrationGateProps>
         setDocenteLoginError(res.error || 'Credenciales de docente inválidas.');
         return;
       }
-      const isMaster = res.docente.id === 'DOC-MASTER-DIR';
       const sesionDoc: SesionUsuario = {
         tipo: 'docente',
-        esAdmin: isMaster,
-        esEditor: isMaster || res.docente.nivel_acceso === 'editor',
+        esAdmin: false,
+        esEditor: false,
+        soloLectura: true,
         rolDocente: res.docente.rol,
         docenteId: res.docente.id,
         docenteEmail: res.docente.correo_institucional,
-        nombre: `${res.docente.nombre_completo} (${res.docente.rol} - ${res.docente.nivel_acceso === 'editor' ? 'Editor' : 'Lector'})`
+        nombre: `${res.docente.nombre_completo} (${res.docente.rol} - Solo Consulta)`
       };
       setSesionActiva(sesionDoc);
       onAccessGranted(undefined, sesionDoc);
@@ -191,7 +193,7 @@ export const MandatoryRegistrationGate: React.FC<MandatoryRegistrationGateProps>
 
       setPaso(2);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error al validar datos en Firebase.');
+      setErrorMsg(formatFirebaseErrorForUser(err).message);
     } finally {
       setSubmitting(false);
     }
@@ -376,7 +378,7 @@ export const MandatoryRegistrationGate: React.FC<MandatoryRegistrationGateProps>
                   <button
                     type="button"
                     onClick={onOpenTutorial}
-                    className="shrink-0 px-3 py-1.5 bg-white hover:bg-amber-100 text-stone-900 font-bold rounded-lg border border-amber-400 transition-colors flex items-center gap-1 text-xs cursor-pointer"
+                    className="min-h-[40px] sm:min-h-0 shrink-0 px-3 py-1.5 bg-white hover:bg-amber-100 text-stone-900 font-bold rounded-lg border border-amber-400 transition-colors flex items-center gap-1 text-xs cursor-pointer"
                   >
                     <span>Ver Tutorial</span>
                     <ArrowRight className="w-3 h-3 text-amber-700" />
@@ -481,23 +483,59 @@ export const MandatoryRegistrationGate: React.FC<MandatoryRegistrationGateProps>
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div className="text-[11px] sm:text-xs text-blue-950 leading-snug min-w-0">
-                      <strong>Acceso Obligatorio en Línea (Firebase):</strong> Conecta tu cuenta Google para registrar tu matrícula, guardar tus evaluaciones o entrar como Dirección.
+                  <div className="space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="text-[11px] sm:text-xs text-blue-950 leading-snug min-w-0">
+                        <strong>Acceso Obligatorio en Línea (Firebase):</strong> Conecta tu cuenta Google para registrar tu matrícula, guardar tus evaluaciones o entrar como Dirección.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void onGoogleSignIn()}
+                        disabled={authLoading || !dbSnapshot.online}
+                        className="min-h-[42px] sm:min-h-0 px-3.5 py-2 rounded-lg bg-[#721B32] hover:bg-[#5b1528] text-white font-bold text-xs shadow-2xs cursor-pointer shrink-0 transition-colors whitespace-nowrap disabled:opacity-60"
+                      >
+                        {authLoading ? 'Conectando...' : 'Conectar Cuenta Google'}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void onGoogleSignIn()}
-                      disabled={authLoading || !dbSnapshot.online}
-                      className="px-3.5 py-2 rounded-lg bg-[#721B32] hover:bg-[#5b1528] text-white font-bold text-xs shadow-2xs cursor-pointer shrink-0 transition-colors whitespace-nowrap disabled:opacity-60"
-                    >
-                      {authLoading ? 'Conectando...' : 'Conectar Cuenta Google'}
-                    </button>
+                    {onGoogleSignInRedirect && (
+                      <div className="flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() => void onGoogleSignInRedirect()}
+                          disabled={authLoading || !dbSnapshot.online}
+                          className="text-[11px] font-semibold text-[#721B32] hover:text-[#5b1528] underline underline-offset-2 cursor-pointer disabled:opacity-60"
+                        >
+                          ¿Tu celular bloquea ventanas emergentes? Abrir en esta misma pestaña
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {(authError || dbSnapshot.syncError) && (() => {
-                  const formatted = formatFirebaseErrorForUser(authError || dbSnapshot.syncError);
+                {authError && (
+                  <div className="p-2.5 sm:p-3 bg-amber-50 border border-amber-300 rounded-lg text-xs text-amber-950 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="flex-1 space-y-2">
+                      <div className="font-bold">Acceso con Google pendiente</div>
+                      <div className="font-medium leading-relaxed">{authError}</div>
+                      {onGoogleSignInRedirect && (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => void onGoogleSignInRedirect()}
+                            disabled={authLoading || !dbSnapshot.online}
+                            className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#721B32] hover:bg-[#5b1528] text-white font-bold text-[11px] cursor-pointer disabled:opacity-60"
+                          >
+                            Abrir Google en esta misma pestaña (sin popup)
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {dbSnapshot.syncError && (() => {
+                  const formatted = formatFirebaseErrorForUser(dbSnapshot.syncError);
                   return (
                     <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-900 flex items-start gap-2">
                       <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
@@ -977,10 +1015,10 @@ export const MandatoryRegistrationGate: React.FC<MandatoryRegistrationGateProps>
                     <Building2 className="w-5 h-5 sm:w-6 sm:h-6 text-amber-300" />
                   </div>
                   <h3 className="text-sm sm:text-base font-bold text-stone-900 pt-1">
-                    Acceso Dirección y Personal Docente
+                    Acceso Dirección · Consulta de Estadísticas
                   </h3>
                   <p className="text-xs text-stone-600 leading-relaxed">
-                    Los docentes ingresan con el registro dado de alta por el administrador (Correo o RFC y Clave de Acceso / PIN). El administrador único (rafajrosales@gmail.com) ingresa mediante Google Auth.
+                    Ingresa directo <strong>sin Google</strong> usando tu <strong>nombre</strong> (o correo/RFC) y <strong>contraseña / clave</strong> para consultar estadísticas de Test Vocacional y Cuestionarios en <strong>Modo Solo Consulta</strong> (sin modificar ni eliminar datos). El administrador único (rafajrosales@gmail.com) ingresa mediante Google Auth.
                   </p>
                 </div>
 
@@ -994,21 +1032,23 @@ export const MandatoryRegistrationGate: React.FC<MandatoryRegistrationGateProps>
 
                   <div>
                     <label className="block text-xs font-bold text-stone-800 mb-1">
-                      Correo Institucional o RFC *
+                      Nombre Completo, Correo o RFC *
                     </label>
                     <input
                       type="text"
                       required
-                      placeholder="Ej. profesor@cetis7.edu.mx o EASM78..."
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      placeholder="Ej. Ing. Marco Antonio Estrada Ruiz o correo/RFC"
                       value={docenteIdentificador}
                       onChange={e => setDocenteIdentificador(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-xs border border-stone-300 rounded-xl font-mono-code focus:ring-2 focus:ring-[#721B32] focus:outline-none"
+                      className="w-full px-3.5 py-2.5 text-base sm:text-xs border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#721B32] focus:outline-none"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-bold text-stone-800 mb-1">
-                      Clave de Acceso / PIN *
+                      Contraseña / Clave de Acceso *
                     </label>
                     <input
                       type="password"
@@ -1016,17 +1056,17 @@ export const MandatoryRegistrationGate: React.FC<MandatoryRegistrationGateProps>
                       placeholder="Ej. PROG2026"
                       value={docenteClave}
                       onChange={e => setDocenteClave(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-xs border border-stone-300 rounded-xl font-mono-code focus:ring-2 focus:ring-[#721B32] focus:outline-none"
+                      className="w-full px-3.5 py-2.5 text-base sm:text-xs border border-stone-300 rounded-xl font-mono-code focus:ring-2 focus:ring-[#721B32] focus:outline-none"
                     />
                   </div>
 
                   <button
                     type="submit"
                     disabled={docenteLoginLoading}
-                    className="w-full py-3 bg-[#721B32] hover:bg-[#5b1528] disabled:opacity-60 text-white rounded-xl text-xs font-bold transition-colors shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full min-h-[44px] py-3 bg-[#721B32] hover:bg-[#5b1528] disabled:opacity-60 text-white rounded-xl text-xs font-bold transition-colors shadow-sm flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <ShieldCheck className="w-4 h-4 text-amber-300" />
-                    <span>{docenteLoginLoading ? 'Validando datos en Firebase...' : 'Entrar como Docente'}</span>
+                    <span>{docenteLoginLoading ? 'Validando datos en Firebase...' : 'Consultar Estadísticas (Dirección)'}</span>
                   </button>
                 </form>
 
@@ -1037,7 +1077,7 @@ export const MandatoryRegistrationGate: React.FC<MandatoryRegistrationGateProps>
                       type="button"
                       disabled={authLoading || !dbSnapshot.online}
                       onClick={() => void onGoogleSignIn()}
-                      className="w-full py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-bold transition-colors border border-stone-300 flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full min-h-[44px] py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-bold transition-colors border border-stone-300 flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <ShieldCheck className="w-4 h-4 text-[#721B32]" />
                       <span>{authLoading ? 'Conectando...' : 'Entrar como Administrador (Google)'}</span>

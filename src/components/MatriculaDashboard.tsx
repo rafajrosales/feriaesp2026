@@ -6,6 +6,7 @@ import {
   sincronizarBaseDeDatosCETis7,
   subscribeDbStore,
   getDbStoreSnapshot,
+  isSessionReadOnlyDocente,
   ResultadoSyncBD
 } from '../services/storage';
 import { hasVerifiedFirebaseUser, signInWithGooglePopup } from '../services/firebase';
@@ -40,10 +41,12 @@ export const MatriculaDashboard: React.FC = () => {
   const [selectedStudentNC, setSelectedStudentNC] = useState<string>('');
   const [searchIndividual, setSearchIndividual] = useState<string>('');
 
+  const isReadOnlyDir = isSessionReadOnlyDocente();
+
   const handleSincronizarBD = async (promptAuth = false) => {
     setSyncingBD(true);
     try {
-      if (promptAuth && !hasVerifiedFirebaseUser()) {
+      if (promptAuth && !hasVerifiedFirebaseUser() && !isReadOnlyDir) {
         await signInWithGooglePopup();
       }
       const res = await sincronizarBaseDeDatosCETis7(true);
@@ -295,7 +298,7 @@ export const MatriculaDashboard: React.FC = () => {
               }`}>
                 <Database className="w-3 h-3" />
                 {dbSnapshot.connected && dbSnapshot.online && !dbSnapshot.syncError
-                  ? `Base Única Firebase En Línea (${Object.keys(dbSnapshot.evaluaciones).length} eval.)`
+                  ? `Base Única Firebase En Línea (${isReadOnlyDir ? 'Solo Consulta · ' : ''}${Object.keys(dbSnapshot.evaluaciones).length} eval.)`
                   : syncStatus?.requiresAuth
                   ? 'Requiere Google Auth para Firestore'
                   : 'Sin enlace a Firebase Firestore'}
@@ -316,12 +319,14 @@ export const MatriculaDashboard: React.FC = () => {
               onClick={() => handleSincronizarBD(true)}
               disabled={syncingBD}
               className="px-2.5 py-1.5 text-xs font-bold text-[#721B32] bg-[#721B32]/10 hover:bg-[#721B32]/20 border border-[#721B32]/30 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
-              title="Conectar cuenta Google y sincronizar resultados en tiempo real desde Firestore"
+              title={isReadOnlyDir ? 'Actualizar estadísticas en tiempo real desde Firestore' : 'Conectar cuenta Google y sincronizar resultados en tiempo real desde Firestore'}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncingBD ? 'animate-spin' : ''}`} />
               <span>
                 {syncingBD
                   ? 'Sincronizando...'
+                  : isReadOnlyDir
+                  ? 'Actualizar Estadísticas'
                   : syncStatus?.requiresAuth
                   ? 'Conectar Google y Sincronizar'
                   : 'Actualizar BD Firestore'}
@@ -341,7 +346,7 @@ export const MatriculaDashboard: React.FC = () => {
             <select
               value={selectedGrupo}
               onChange={e => setSelectedGrupo(e.target.value)}
-              className="px-2.5 py-1.5 text-xs font-medium border border-stone-300 rounded-lg bg-stone-50 text-stone-800 focus:bg-white focus:outline-none font-mono-code"
+              className="px-2.5 py-2 sm:py-1.5 text-base sm:text-xs font-medium border border-stone-300 rounded-lg bg-stone-50 text-stone-800 focus:bg-white focus:outline-none font-mono-code"
             >
               <option value="TODOS">Todos los Grupos (1°A - 1°H)</option>
               {GRUPOS_PRIMER_SEMESTRE.map(grupo => (
@@ -637,7 +642,7 @@ export const MatriculaDashboard: React.FC = () => {
           </div>
 
           {/* SECTION 1B: Consulta Individual de Resultados para Maestros y Directivos */}
-          <div className="bg-white rounded-xl border border-stone-200 p-6 shadow-xs space-y-5">
+          <div className="bg-white rounded-xl border border-stone-200 p-3.5 sm:p-6 shadow-xs space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-stone-200 pb-4">
               <div>
                 <span className="text-xs uppercase tracking-wider text-[#721B32] font-semibold flex items-center gap-1.5">
@@ -657,13 +662,13 @@ export const MatriculaDashboard: React.FC = () => {
                     value={searchIndividual}
                     onChange={e => setSearchIndividual(e.target.value)}
                     placeholder="Buscar alumno o núm. control..."
-                    className="pl-8 pr-3 py-1.5 text-xs border border-stone-300 rounded-lg bg-stone-50 focus:bg-white w-full sm:w-56"
+                    className="pl-8 pr-3 py-2 sm:py-1.5 text-base sm:text-xs border border-stone-300 rounded-lg bg-stone-50 focus:bg-white w-full sm:w-56"
                   />
                 </div>
                 <select
                   value={selectedStudentNC}
                   onChange={e => setSelectedStudentNC(e.target.value)}
-                  className="px-3 py-1.5 text-xs font-medium border border-stone-300 rounded-lg bg-stone-50 text-stone-800 max-w-xs"
+                  className="px-3 py-2 sm:py-1.5 text-base sm:text-xs font-medium border border-stone-300 rounded-lg bg-stone-50 text-stone-800 w-full sm:max-w-xs"
                 >
                   <option value="">-- Seleccionar alumno para analizar --</option>
                   {estudiantesFiltrados
@@ -701,6 +706,13 @@ export const MatriculaDashboard: React.FC = () => {
               }
 
               const targetEval = dbSnapshot.evaluaciones[targetStudent.num_control] || null;
+              const targetProg = dbSnapshot.progresos[targetStudent.num_control] || getProgresoVirtual(targetStudent.num_control);
+              const specialtyLabels: Array<{ id: SpecialtyId; label: string }> = [
+                { id: 'programacion', label: 'Programación' },
+                { id: 'comercio', label: 'Comercio Int. y Aduanas' },
+                { id: 'rrhh', label: 'Recursos Humanos' },
+                { id: 'cosmetologia', label: 'Cosmetología' }
+              ];
 
               return (
                 <div className="space-y-4">
@@ -751,6 +763,58 @@ export const MatriculaDashboard: React.FC = () => {
                       El alumno <strong>{targetStudent.nombre_completo}</strong> ({targetStudent.num_control}) aún no ha completado el Test de Orientación Vocacional de 40 reactivos.
                     </div>
                   )}
+
+                  {/* Resultados individuales de cuestionarios de comprensión por especialidad */}
+                  <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] uppercase tracking-wider font-bold text-[#721B32] block">
+                          Resultados Individuales · Cuestionarios por Especialidad
+                        </span>
+                        <span className="text-xs text-stone-600">
+                          {targetStudent.nombre_completo} ({targetStudent.grupo}) · Avance global: <strong>{targetProg.porcentaje_virtual}%</strong>
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono-code px-2.5 py-1 rounded bg-white border border-stone-200 text-stone-700 self-start sm:self-center">
+                        Promedio cuestionarios: <strong>{targetProg.promedio_cuestionarios}%</strong>
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      {specialtyLabels.map(({ id, label }) => {
+                        const sp = targetProg.progreso_especialidades?.[id];
+                        const isEvaluated = Boolean(
+                          sp && (sp.quiz_aprobado || (sp.puntaje_maximo ?? 0) > 0 || (sp.calificacion_quiz ?? 0) > 0)
+                        );
+                        const nivel = sp ? resolveNivelComprension(sp) : null;
+                        const meta = nivel ? COMPRENSION_META[nivel] : null;
+                        return (
+                          <div key={id} className="p-3 rounded-lg bg-white border border-stone-200 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-stone-900 truncate">{label}</span>
+                              {isEvaluated && meta ? (
+                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 ${meta.badgeClass}`}>
+                                  {meta.labelCorto}
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-mono-code px-2 py-0.5 rounded bg-stone-100 text-stone-500 border border-stone-200 shrink-0">
+                                  Pendiente
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono-code text-stone-600 flex items-center justify-between">
+                              <span>Resultado:</span>
+                              <strong className="text-stone-900">
+                                {isEvaluated && sp
+                                  ? `${sp.puntaje_obtenido ?? 0}/${sp.puntaje_maximo ?? 5} (${sp.calificacion_quiz ?? 0}%)`
+                                  : 'Sin responder'}
+                              </strong>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               );
             })()}
@@ -855,7 +919,7 @@ export const MatriculaDashboard: React.FC = () => {
             </span>
 
             {/* Vertical column visualization */}
-            <div className="grid grid-cols-4 gap-3 bg-stone-50/80 p-5 rounded-xl border border-stone-200 text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-3 bg-stone-50/80 p-3.5 sm:p-5 rounded-xl border border-stone-200 text-center">
               {(['programacion', 'comercio', 'rrhh', 'cosmetologia'] as SpecialtyId[]).map(key => {
                 const sp = metrics.especialidadesStats[key];
                 const heightPct = maxBarValue > 0 ? Math.round((sp.finalizadosConSugerida / maxBarValue) * 100) : 0;

@@ -10,14 +10,20 @@ import {
   subscribeDbStore,
   getDbStoreSnapshot,
   connectOnlineDatabase,
+  connectDirectionReadOnlyStats,
   disconnectOnlineDatabase,
+  isSessionReadOnlyDocente,
   registrarAccesoGoogleEnNube,
   sincronizarBaseDeDatosCETis7,
   SesionUsuario
 } from './services/storage';
 import {
+  auth,
   onFirebaseAuthChange,
   signInWithGooglePopup,
+  signInWithGoogleRedirect,
+  consumeGoogleRedirectResult,
+  isRunningInIframe,
   signOutFirebase,
   checkIsFirebaseAdmin,
   checkDocenteAcceso,
@@ -109,11 +115,15 @@ export default function App() {
           setCheckedDocenteAcceso(docAcc);
           const docAuthorized = Boolean(docAcc && docAcc.estatus_autorizacion === 'AUTORIZADO');
           const currentSes = getSesionActiva();
-          if (currentSes?.tipo === 'docente' && !adminFlag && !docAuthorized && !currentSes.docenteId) {
+          if (currentSes?.tipo === 'docente' && !adminFlag && !docAuthorized && !currentSes.docenteId && !currentSes.soloLectura) {
             cerrarSesion();
             setSesionActivaState(null);
           }
-          await connectOnlineDatabase(user, adminFlag, docAcc);
+          if (isSessionReadOnlyDocente(getSesionActiva()) && !adminFlag) {
+            await connectDirectionReadOnlyStats();
+          } else {
+            await connectOnlineDatabase(user, adminFlag, docAcc);
+          }
           void registrarAccesoGoogleEnNube(user, adminFlag, 'sesion_activa');
         })();
       } else {
@@ -124,6 +134,8 @@ export default function App() {
           cerrarSesion();
           setSesionActivaState(null);
           disconnectOnlineDatabase();
+        } else if (isSessionReadOnlyDocente(currentSes)) {
+          void connectDirectionReadOnlyStats();
         }
       }
     });
@@ -138,6 +150,118 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, [Boolean(sesionActiva), activeTab]);
 
+  const completeInteractiveGoogleSession = async (user: User) => {
+    setFirebaseUser(user);
+    if (!user.emailVerified) {
+      setAuthError('Tu cuenta de Google no tiene correo verificado. Verifica tu correo para continuar.');
+      return;
+    }
+
+    const [adminFlag, docAcc] = await Promise.all([
+      checkIsFirebaseAdmin(user),
+      checkDocenteAcceso(user)
+    ]);
+    setIsGoogleAdmin(adminFlag);
+    setCheckedDocenteAcceso(docAcc);
+    await connectOnlineDatabase(user, adminFlag, docAcc);
+    void registrarAccesoGoogleEnNube(user, adminFlag, 'login_interactivo');
+
+    const docAuthorized = Boolean(docAcc && docAcc.estatus_autorizacion === 'AUTORIZADO');
+
+    if (adminFlag && isSessionReadOnlyDocente(getSesionActiva())) {
+      const sesionDirAdmin: SesionUsuario = {
+        tipo: 'docente',
+        esAdmin: true,
+        esEditor: true,
+        rolDocente: 'Administrador Único',
+        nombre: user.displayName
+          ? `${user.displayName} (Dirección)`
+          : `${user.email || 'Dirección Académica CETis 7'}`
+      };
+      setSesionActiva(sesionDirAdmin);
+      setSesionActivaState(sesionDirAdmin);
+      setActiveTab('direccion');
+      setMostrarTutorial(false);
+      return;
+    }
+
+    if (!getSesionActiva()) {
+      if (adminFlag || docAuthorized) {
+        const sesionDir: SesionUsuario = {
+          tipo: 'docente',
+          esAdmin: adminFlag,
+          rolDocente: adminFlag ? 'Administrador Único' : docAcc?.rol,
+          nombre: adminFlag
+            ? user.displayName
+              ? `${user.displayName} (Dirección)`
+              : `${user.email || 'Dirección Académica CETis 7'}`
+            : `${docAcc?.nombre_completo || user.displayName || user.email} (${docAcc?.rol || 'Docente'})`
+        };
+        setSesionActiva(sesionDir);
+        setSesionActivaState(sesionDir);
+        setActiveTab('direccion');
+        setMostrarTutorial(false);
+      } else {
+        const snapshotNow = getDbStoreSnapshot();
+        const ownedStudents = snapshotNow.estudiantes.filter(e => e.ownerUid === user.uid);
+        if (ownedStudents.length === 1) {
+          handleAccessGranted(ownedStudents[0]);
+        }
+      }
+    }
+  };
+
+  const formatGoogleAuthErrorMessage = (error: unknown): string => {
+    const code = (error as { code?: string })?.code;
+    const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+    if (code === 'auth/popup-blocked') {
+      return isRunningInIframe()
+        ? 'El navegador bloqueó la ventana emergente de Google. Permite ventanas emergentes (popups) para este sitio e intenta de nuevo.'
+        : 'El navegador móvil (ej. Brave con Escudos o Safari) bloqueó la ventana emergente de Google. Usa el botón "Abrir en esta misma pestaña" abajo o desactiva temporalmente el bloqueo de popups/Escudos para este sitio.';
+    }
+    if (code === 'auth/unauthorized-domain') {
+      return `El dominio "${currentHost}" no está autorizado en el proyecto Firebase activo "${FIREBASE_PROJECT_ID}". Agrégalo en Firebase Console -> Proyecto ${FIREBASE_PROJECT_ID} -> Authentication -> Configuración -> Dominios autorizados.`;
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return `El proveedor de Google Auth no está habilitado en el proyecto Firebase "${FIREBASE_PROJECT_ID}". Actívalo en Authentication -> Método de acceso -> Google.`;
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Sin respuesta de red al conectar con Google. Revisa tu conexión a internet e intenta de nuevo.';
+    }
+    return error instanceof Error ? error.message : 'No se pudo completar la autenticación con Google.';
+  };
+
+  // Recover redirect-based Google Sign-In on standalone web / mobile browsers (outside iframe)
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const { user, hadPendingRedirect } = await consumeGoogleRedirectResult();
+        if (!active) return;
+        if (user) {
+          interactiveSignInRef.current = true;
+          setAuthLoading(true);
+          try {
+            await completeInteractiveGoogleSession(user);
+          } finally {
+            interactiveSignInRef.current = false;
+            if (active) setAuthLoading(false);
+          }
+        } else if (hadPendingRedirect && !auth.currentUser) {
+          setAuthError(
+            'El navegador bloqueó el retorno de Google en esta pestaña (frecuente en Brave con "Escudos" activos o Safari con bloqueo entre sitios). Toca el icono del león/Escudos en la barra para permitir cookies o ventanas emergentes en este sitio e intenta de nuevo.'
+          );
+        }
+      } catch (error: unknown) {
+        if (!active) return;
+        setAuthError(formatGoogleAuthErrorMessage(error));
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Automatically redirect student to Digital Pass QR tab when 100% progress is achieved
   useEffect(() => {
     if (sesionActiva?.tipo === 'alumno' && progresoActual.porcentaje_virtual >= 100 && activeTab !== 'pase_qr' && activeTab !== 'direccion') {
@@ -150,73 +274,58 @@ export default function App() {
     setAuthLoading(true);
     setAuthError(null);
     setSyncActionError(null);
+    let navigatingViaRedirect = false;
     try {
       const user = await signInWithGooglePopup();
       if (!user) {
         setAuthError(
-          'No se completó el acceso con Google (la ventana emergente se cerró o fue cancelada). Intenta nuevamente y selecciona tu cuenta.'
+          isRunningInIframe()
+            ? 'No se completó el acceso con Google (la ventana emergente se cerró o fue cancelada). Intenta nuevamente y selecciona tu cuenta.'
+            : 'No se completó la ventana emergente de Google. Si tu navegador móvil la cerró o bloqueó, usa la opción "Abrir en esta misma pestaña".'
         );
         return;
       }
-      if (!user.emailVerified) {
-        setAuthError('Tu cuenta de Google no tiene correo verificado. Verifica tu correo para continuar.');
-        return;
-      }
-
-      const [adminFlag, docAcc] = await Promise.all([
-        checkIsFirebaseAdmin(user),
-        checkDocenteAcceso(user)
-      ]);
-      setIsGoogleAdmin(adminFlag);
-      setCheckedDocenteAcceso(docAcc);
-      await connectOnlineDatabase(user, adminFlag, docAcc);
-      void registrarAccesoGoogleEnNube(user, adminFlag, 'login_interactivo');
-
-      const docAuthorized = Boolean(docAcc && docAcc.estatus_autorizacion === 'AUTORIZADO');
-
-      if (!getSesionActiva()) {
-        if (adminFlag || docAuthorized) {
-          const sesionDir: SesionUsuario = {
-            tipo: 'docente',
-            esAdmin: adminFlag,
-            rolDocente: adminFlag ? 'Administrador Único' : docAcc?.rol,
-            nombre: adminFlag
-              ? user.displayName
-                ? `${user.displayName} (Dirección)`
-                : `${user.email || 'Dirección Académica CETis 7'}`
-              : `${docAcc?.nombre_completo || user.displayName || user.email} (${docAcc?.rol || 'Docente'})`
-          };
-          setSesionActiva(sesionDir);
-          setSesionActivaState(sesionDir);
-          setActiveTab('direccion');
-          setMostrarTutorial(false);
-        } else {
-          const snapshotNow = getDbStoreSnapshot();
-          const ownedStudents = snapshotNow.estudiantes.filter(e => e.ownerUid === user.uid);
-          if (ownedStudents.length === 1) {
-            handleAccessGranted(ownedStudents[0]);
-          }
-        }
-      }
+      await completeInteractiveGoogleSession(user);
     } catch (error: unknown) {
       const code = (error as { code?: string })?.code;
-      const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
-      if (code === 'auth/popup-blocked') {
-        setAuthError('El navegador bloqueó la ventana emergente de Google. Permite ventanas emergentes (popups) para este sitio e intenta de nuevo.');
-      } else if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          `El dominio "${currentHost}" no está autorizado en el proyecto Firebase activo "${FIREBASE_PROJECT_ID}". Agrégalo en Firebase Console -> Proyecto ${FIREBASE_PROJECT_ID} -> Authentication -> Configuración -> Dominios autorizados.`
-        );
-      } else if (code === 'auth/operation-not-allowed') {
-        setAuthError(
-          `El proveedor de Google Auth no está habilitado en el proyecto Firebase "${FIREBASE_PROJECT_ID}". Actívalo en Authentication -> Método de acceso -> Google.`
-        );
-      } else {
-        setAuthError(error instanceof Error ? error.message : 'No se pudo completar la autenticación con Google.');
+      if (
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') &&
+        !isRunningInIframe()
+      ) {
+        try {
+          navigatingViaRedirect = true;
+          await signInWithGoogleRedirect();
+          return;
+        } catch (redirectErr: unknown) {
+          navigatingViaRedirect = false;
+          setAuthError(formatGoogleAuthErrorMessage(redirectErr));
+          return;
+        }
       }
+      setAuthError(formatGoogleAuthErrorMessage(error));
     } finally {
+      if (!navigatingViaRedirect) {
+        interactiveSignInRef.current = false;
+        setAuthLoading(false);
+      }
+    }
+  };
+
+  const handleGoogleSignInRedirect = async () => {
+    if (isRunningInIframe()) {
+      await handleGoogleSignIn();
+      return;
+    }
+    interactiveSignInRef.current = true;
+    setAuthLoading(true);
+    setAuthError(null);
+    setSyncActionError(null);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (error: unknown) {
       interactiveSignInRef.current = false;
       setAuthLoading(false);
+      setAuthError(formatGoogleAuthErrorMessage(error));
     }
   };
 
@@ -303,14 +412,25 @@ export default function App() {
       setSesionActivaState(sesion);
       if (sesion.tipo === 'docente') {
         setActiveTab('direccion');
+        if (isSessionReadOnlyDocente(sesion)) {
+          void connectDirectionReadOnlyStats(true);
+        }
       }
       setMostrarTutorial(false);
     }
   };
 
   const handleCerrarSesion = () => {
+    const wasReadOnlyDir = isSessionReadOnlyDocente(sesionActiva);
     cerrarSesion();
     setSesionActivaState(null);
+    if (wasReadOnlyDir) {
+      if (firebaseUser?.emailVerified) {
+        void connectOnlineDatabase(firebaseUser, isGoogleAdmin, checkedDocenteAcceso, true);
+      } else {
+        disconnectOnlineDatabase();
+      }
+    }
   };
 
   const handleNavTabChange = (tab: MainNavTab) => {
@@ -325,6 +445,9 @@ export default function App() {
     setSesionActivaState(sesion);
     setActiveTab('direccion');
     setMostrarModalDirAuth(false);
+    if (isSessionReadOnlyDocente(sesion)) {
+      void connectDirectionReadOnlyStats(true);
+    }
   };
 
   // IF NO ACTIVE SESSION: Show Responsive Registration & Authentication Gate
@@ -339,6 +462,7 @@ export default function App() {
           docenteAcceso={activeDocenteAcceso}
           isAuthorizedDocente={isAuthorizedDocente}
           onGoogleSignIn={handleGoogleSignIn}
+          onGoogleSignInRedirect={!isRunningInIframe() ? handleGoogleSignInRedirect : undefined}
           onGoogleSignOut={handleGoogleSignOut}
           onEnterAsGoogleAdmin={handleEnterAsGoogleAdmin}
           onEnterAsDocente={handleEnterAsDocente}
@@ -438,7 +562,7 @@ export default function App() {
           );
         })()}
 
-        {firebaseUser?.emailVerified && dbSnapshot.loading && !dbSnapshot.ready && (
+        {(firebaseUser?.emailVerified || isSessionReadOnlyDocente(sesionActiva)) && dbSnapshot.loading && !dbSnapshot.ready && (
           <div className="no-print mb-4 p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 flex items-center gap-2 text-xs">
             <Loader2 className="w-4 h-4 animate-spin text-blue-700 shrink-0" />
             <span>Cargando datos en tiempo real desde Firebase Firestore...</span>
@@ -628,7 +752,10 @@ export default function App() {
 
         {/* TAB 4: Dirección & Subdirección Académica */}
         {activeTab === 'direccion' && hasDirectionAccess && (
-          <AcademicDirection isAdmin={isGoogleAdmin} docenteAcceso={activeDocenteAcceso} />
+          <AcademicDirection
+            isAdmin={isGoogleAdmin && !isSessionReadOnlyDocente(sesionActiva)}
+            docenteAcceso={activeDocenteAcceso}
+          />
         )}
       </main>
 
@@ -675,6 +802,7 @@ export default function App() {
         docenteAcceso={activeDocenteAcceso}
         isAuthorizedDocente={isAuthorizedDocente}
         onGoogleSignIn={handleGoogleSignIn}
+        onGoogleSignInRedirect={!isRunningInIframe() ? handleGoogleSignInRedirect : undefined}
         onGoogleSignOut={handleGoogleSignOut}
         authLoading={authLoading}
         authError={authError}

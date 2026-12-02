@@ -48,6 +48,8 @@ import {
   cloudSeedDocentesList,
   cloudSeedEstudiantesWithRelations,
   cloudSyncMissingDocenteAccesos,
+  cloudSyncMissingEstadisticasAlumnos,
+  cloudSyncOwnedEstadisticasAlumnos,
   cloudWipeDocentes,
   cloudWipeEstudiantes,
   formatFirebaseErrorForUser,
@@ -57,6 +59,7 @@ import {
   normalizeDocenteEmail,
   requireOnlineFirebase,
   subscribeAppDatabase,
+  subscribeDirectionReadOnlyStats,
   testConnection
 } from './firebase';
 
@@ -298,6 +301,8 @@ let activeUnsubscribe: (() => void) | null = null;
 let connectedUserUid: string | null = null;
 let inFlightConnect: { key: string; promise: Promise<ResultadoSyncBD> } | null = null;
 let lastAccesosFetchAt = 0;
+let statsBackfillRanForSession = false;
+const syncedOwnedStatsUids = new Set<string>();
 
 function emitStoreChange() {
   storeListeners.forEach(listener => listener());
@@ -544,10 +549,19 @@ export async function connectOnlineDatabase(
         });
         void cloudSyncMissingDocenteAccesos();
       }
+
+      if (!statsBackfillRanForSession || forceRefresh) {
+        statsBackfillRanForSession = true;
+        void cloudSyncMissingEstadisticasAlumnos();
+      }
     }
 
     activeUnsubscribe = subscribeAppDatabase(user, isAdmin, hasDirectionAccess, {
       onEstudiantes: list => {
+        if (!isAdmin && !hasDirectionAccess && list.length > 0 && !syncedOwnedStatsUids.has(user.uid)) {
+          syncedOwnedStatsUids.add(user.uid);
+          void cloudSyncOwnedEstadisticasAlumnos(list);
+        }
         updateDbState({
           connected: true,
           loading: false,
@@ -671,7 +685,196 @@ export interface ResultadoSyncBD {
   error?: string;
 }
 
+export async function connectDirectionReadOnlyStats(
+  forceRefresh = false
+): Promise<ResultadoSyncBD> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const msg = 'Sin conexión a Internet. No es posible operar en modo offline.';
+    updateDbState({ online: false, connected: false, loading: false, syncError: msg });
+    return {
+      connected: false,
+      requiresAuth: false,
+      isAdmin: false,
+      estudiantesCount: 0,
+      evaluacionesCount: 0,
+      progresosCount: 0,
+      syncedAt: new Date().toISOString(),
+      error: msg
+    };
+  }
+
+  const READ_ONLY_CONN_ID = 'DIR_READ_ONLY';
+  if (
+    !forceRefresh &&
+    activeUnsubscribe &&
+    connectedUserUid === READ_ONLY_CONN_ID &&
+    !dbState.isAdmin &&
+    dbState.hasDirectionAccess &&
+    dbState.connected
+  ) {
+    return {
+      connected: true,
+      requiresAuth: false,
+      isAdmin: false,
+      estudiantesCount: dbState.estudiantes.length,
+      evaluacionesCount: Object.keys(dbState.evaluaciones).length,
+      progresosCount: Object.keys(dbState.progresos).length,
+      syncedAt: dbState.lastSyncAt || new Date().toISOString()
+    };
+  }
+
+  if (!forceRefresh && inFlightConnect && inFlightConnect.key === READ_ONLY_CONN_ID) {
+    return inFlightConnect.promise;
+  }
+
+  const runConnect = async (): Promise<ResultadoSyncBD> => {
+    if (activeUnsubscribe) {
+      activeUnsubscribe();
+      activeUnsubscribe = null;
+    }
+
+    connectedUserUid = READ_ONLY_CONN_ID;
+    updateDbState({
+      loading: true,
+      syncError: null,
+      isAdmin: false,
+      hasDirectionAccess: true
+    });
+
+    const reachable = await testConnection(forceRefresh);
+    if (!reachable) {
+      const msg = 'No se pudo conectar con la base de datos única en Firebase Firestore.';
+      updateDbState({ connected: false, loading: false, syncError: msg });
+      return {
+        connected: false,
+        requiresAuth: false,
+        isAdmin: false,
+        estudiantesCount: 0,
+        evaluacionesCount: 0,
+        progresosCount: 0,
+        syncedAt: new Date().toISOString(),
+        error: msg
+      };
+    }
+
+    let canReadEstudiantesDirect = false;
+    if (hasVerifiedFirebaseUser() && auth.currentUser) {
+      const currentAdmin = await checkIsFirebaseAdmin(auth.currentUser).catch(() => false);
+      if (currentAdmin) {
+        canReadEstudiantesDirect = true;
+        if (!isInQuotaCooldown() && (!statsBackfillRanForSession || forceRefresh)) {
+          statsBackfillRanForSession = true;
+          await cloudSyncMissingEstadisticasAlumnos();
+        }
+      } else {
+        const docAcc = await checkDocenteAcceso(auth.currentUser).catch(() => null);
+        if (docAcc?.estatus_autorizacion === 'AUTORIZADO') {
+          canReadEstudiantesDirect = true;
+        }
+      }
+    }
+
+    activeUnsubscribe = subscribeDirectionReadOnlyStats(
+      {
+        onEstudiantes: list => {
+        updateDbState({
+          connected: true,
+          loading: false,
+          ready: true,
+          estudiantes: list,
+          syncError: null,
+          lastSyncAt: new Date().toISOString()
+        });
+      },
+      onEvaluaciones: dict => {
+        updateDbState({
+          connected: true,
+          loading: false,
+          ready: true,
+          evaluaciones: dict,
+          lastSyncAt: new Date().toISOString()
+        });
+      },
+      onProgresos: dict => {
+        updateDbState({
+          connected: true,
+          loading: false,
+          ready: true,
+          progresos: dict,
+          lastSyncAt: new Date().toISOString()
+        });
+      },
+      onFichas: dict => {
+        const merged = { ...FICHAS_ACADEMIA_DEFAULT, ...dict };
+        persistFichasCache(merged);
+        updateDbState({
+          connected: true,
+          fichas: merged,
+          lastSyncAt: new Date().toISOString()
+        });
+      },
+      onOficio: oficio => {
+        const resolved = oficio || { ...OFICIO_CIRCULAR_DEFAULT };
+        persistOficioCache(resolved);
+        updateDbState({
+          connected: true,
+          oficio: resolved,
+          lastSyncAt: new Date().toISOString()
+        });
+      },
+      onDocentes: cloudList => {
+        if (cloudList && cloudList.length > 0) {
+          const map = new Map<string, DocenteAutorizado>();
+          DOCENTES_INICIALES.forEach(d => map.set(d.id, d));
+          cloudList.forEach(d => {
+            if (d && d.id) map.set(d.id, d);
+          });
+          const merged = Array.from(map.values());
+          persistDocentesCache(merged);
+          updateDbState({
+            connected: true,
+            docentes: merged,
+            lastSyncAt: new Date().toISOString()
+          });
+        }
+      },
+      onError: err => {
+        updateDbState({
+          loading: false,
+          syncError: err.message
+        });
+      }
+      },
+      { canReadEstudiantesDirect }
+    );
+
+    return {
+      connected: true,
+      requiresAuth: false,
+      isAdmin: false,
+      estudiantesCount: dbState.estudiantes.length,
+      evaluacionesCount: Object.keys(dbState.evaluaciones).length,
+      progresosCount: Object.keys(dbState.progresos).length,
+      syncedAt: new Date().toISOString()
+    };
+  };
+
+  const promise = runConnect().finally(() => {
+    if (inFlightConnect?.promise === promise) {
+      inFlightConnect = null;
+    }
+  });
+  inFlightConnect = { key: READ_ONLY_CONN_ID, promise };
+  return promise;
+}
+
 export async function sincronizarBaseDeDatosCETis7(forceRefresh = false): Promise<ResultadoSyncBD> {
+  if (forceRefresh) {
+    clearQuotaCooldown();
+  }
+  if (isSessionReadOnlyDocente()) {
+    return connectDirectionReadOnlyStats(forceRefresh);
+  }
   const user = auth.currentUser;
   if (!user || !user.emailVerified) {
     return {
@@ -682,9 +885,6 @@ export async function sincronizarBaseDeDatosCETis7(forceRefresh = false): Promis
       progresosCount: 0,
       syncedAt: new Date().toISOString()
     };
-  }
-  if (forceRefresh) {
-    clearQuotaCooldown();
   }
   const [isAdmin, docAcceso] = await Promise.all([
     checkIsFirebaseAdmin(user),
@@ -1121,10 +1321,18 @@ export interface SesionUsuario {
   nombre?: string;
   esAdmin?: boolean;
   esEditor?: boolean;
+  soloLectura?: boolean;
   rolDocente?: string;
   docenteId?: string;
   docenteEmail?: string;
   timestamp?: number;
+}
+
+export const READ_ONLY_DIRECTION_ERROR =
+  'Modo Solo Consulta: Las cuentas que ingresan vía Dirección con nombre y contraseña pueden ver todas las estadísticas de tests y cuestionarios, pero no pueden modificar ni eliminar registros.';
+
+export function isSessionReadOnlyDocente(sesion: SesionUsuario | null = getSesionActiva()): boolean {
+  return Boolean(sesion?.tipo === 'docente' && (sesion.soloLectura || sesion.docenteId));
 }
 
 export function getSesionActiva(): SesionUsuario | null {
@@ -1180,6 +1388,9 @@ export async function registrarNuevoEstudiante(estudiante: Estudiante): Promise<
   error?: string;
   estudiante?: Estudiante;
 }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, error: READ_ONLY_DIRECTION_ERROR };
+  }
   const cleanCurp = estudiante.curp.trim().toUpperCase();
   const cleanNC = (estudiante.num_control && estudiante.num_control.trim()) || `2631607${cleanCurp.slice(0, 4)}${Math.floor(100 + Math.random() * 900)}`;
 
@@ -1235,7 +1446,7 @@ export async function registrarNuevoEstudiante(estudiante: Estudiante): Promise<
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'No se pudo registrar el estudiante en Firebase.'
+      error: formatFirebaseErrorForUser(error).message
     };
   }
 }
@@ -1284,6 +1495,9 @@ export async function registrarAccesoGoogleEnNube(
 }
 
 export async function saveEstudiante(estudiante: Estudiante): Promise<{ success: boolean; error?: string }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, error: READ_ONLY_DIRECTION_ERROR };
+  }
   try {
     const normalizedEst: Estudiante = { ...estudiante, turno: 'MATUTINO' };
     await cloudSaveEstudiante(normalizedEst);
@@ -1293,7 +1507,7 @@ export async function saveEstudiante(estudiante: Estudiante): Promise<{ success:
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'No se pudo actualizar el registro en Firebase.'
+      error: formatFirebaseErrorForUser(error).message
     };
   }
 }
@@ -1329,6 +1543,9 @@ export async function verificarYFirmarTutor(
 export async function guardarEvaluacionVocacionalEnBD(
   evaluacion: EvaluacionVocacional
 ): Promise<{ syncedToCloud: boolean; error?: string }> {
+  if (isSessionReadOnlyDocente()) {
+    return { syncedToCloud: false, error: READ_ONLY_DIRECTION_ERROR };
+  }
   if (!evaluacion || !evaluacion.num_control) {
     return { syncedToCloud: false, error: 'Número de control inválido.' };
   }
@@ -1355,7 +1572,7 @@ export async function guardarEvaluacionVocacionalEnBD(
   } catch (err: unknown) {
     return {
       syncedToCloud: false,
-      error: err instanceof Error ? err.message : 'Error al guardar evaluación vocacional en Firebase.'
+      error: formatFirebaseErrorForUser(err).message
     };
   }
 }
@@ -1370,6 +1587,9 @@ export async function saveEvaluacionVocacional(evaluacion: EvaluacionVocacional)
 export async function saveProgresoVirtual(
   progreso: ProgresoVirtual
 ): Promise<{ success: boolean; progreso: ProgresoVirtual; error?: string }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, progreso, error: READ_ONLY_DIRECTION_ERROR };
+  }
   const cleanNC = (progreso?.num_control || '').trim();
   const cloneProgreso: ProgresoVirtual = {
     ...progreso,
@@ -1443,7 +1663,7 @@ export async function saveProgresoVirtual(
     return {
       success: false,
       progreso: cloneProgreso,
-      error: error instanceof Error ? error.message : 'No se pudo guardar el progreso en Firebase.'
+      error: formatFirebaseErrorForUser(error).message
     };
   }
 }
@@ -1451,40 +1671,42 @@ export async function saveProgresoVirtual(
 export async function saveFichaAcademia(
   ficha: FichaAcademiaReq
 ): Promise<{ success: boolean; error?: string }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, error: READ_ONLY_DIRECTION_ERROR };
+  }
   try {
-    if (hasVerifiedFirebaseUser()) {
-      await cloudSaveFichaAcademia(ficha);
-    }
-    updateDbState({
-      fichas: {
-        ...dbState.fichas,
-        [ficha.especialidad_id]: ficha
-      }
-    });
+    await cloudSaveFichaAcademia(ficha);
+    const nextFichas = {
+      ...dbState.fichas,
+      [ficha.especialidad_id]: ficha
+    };
+    persistFichasCache(nextFichas);
+    updateDbState({ fichas: nextFichas });
     return { success: true };
-  } catch {
-    updateDbState({
-      fichas: {
-        ...dbState.fichas,
-        [ficha.especialidad_id]: ficha
-      }
-    });
-    return { success: true };
+  } catch (error) {
+    return {
+      success: false,
+      error: formatFirebaseErrorForUser(error).message
+    };
   }
 }
 
 export async function saveOficioCircular(
   oficio: OficioCircular
 ): Promise<{ success: boolean; error?: string }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, error: READ_ONLY_DIRECTION_ERROR };
+  }
   try {
-    if (hasVerifiedFirebaseUser()) {
-      await cloudSaveOficioCircular(oficio);
-    }
+    await cloudSaveOficioCircular(oficio);
+    persistOficioCache(oficio);
     updateDbState({ oficio });
     return { success: true };
-  } catch {
-    updateDbState({ oficio });
-    return { success: true };
+  } catch (error) {
+    return {
+      success: false,
+      error: formatFirebaseErrorForUser(error).message
+    };
   }
 }
 
@@ -1503,15 +1725,24 @@ export const CLAVES_ACADEMIA_AUTORIZADAS: Record<string, { academia: SpecialtyId
   'COSM2026': { academia: 'cosmetologia', nombre: 'Academia de Cosmetología', rol: 'Jefe de Academia' }
 };
 
+function normalizeTextForAuth(value?: string | null): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
 export async function autenticarDocentePorClave(
   identificador: string,
   clave: string
 ): Promise<{ success: boolean; docente?: DocenteAutorizado; error?: string }> {
-  const cleanId = (identificador || '').trim().toLowerCase();
+  const cleanId = normalizeTextForAuth(identificador);
   const cleanClave = (clave || '').trim().toUpperCase();
 
   if (!cleanId || !cleanClave) {
-    return { success: false, error: 'Ingresa tu correo o RFC y tu clave de acceso.' };
+    return { success: false, error: 'Ingresa tu nombre, correo o RFC y tu contraseña/clave de acceso.' };
   }
 
   const isMasterKey = CLAVES_MAESTRAS_AUTORIZADAS.includes(cleanClave);
@@ -1541,11 +1772,11 @@ export async function autenticarDocentePorClave(
   const cleanIdAlphaNum = cleanId.replace(/[^a-z0-9]/g, '');
   const findTeacher = (list: DocenteAutorizado[]) => {
     return list.find(d => {
-      const dEmail = (d.correo_institucional || '').toLowerCase();
-      const dRfc = (d.rfc || '').toLowerCase();
+      const dEmail = normalizeTextForAuth(d.correo_institucional);
+      const dRfc = normalizeTextForAuth(d.rfc);
       const dRfcAlphaNum = dRfc.replace(/[^a-z0-9]/g, '');
-      const dId = (d.id || '').toLowerCase();
-      const dName = (d.nombre_completo || '').toLowerCase();
+      const dId = normalizeTextForAuth(d.id);
+      const dName = normalizeTextForAuth(d.nombre_completo);
 
       if (
         dEmail === cleanId ||
@@ -1596,27 +1827,34 @@ export async function autenticarDocentePorClave(
 
   if (isMasterKey) {
     if (found) {
+      if (found.estatus_autorizacion !== 'AUTORIZADO') {
+        return {
+          success: false,
+          error: `Tu cuenta se encuentra con estatus "${found.estatus_autorizacion}". Contacta a Dirección (${'rafajrosales@gmail.com'}).`
+        };
+      }
       return {
         success: true,
         docente: {
           ...found,
-          nivel_acceso: 'editor'
+          nivel_acceso: 'lector'
         }
       };
     }
 
+    const displayNombre = (identificador || '').trim() || 'Dirección General / Subdirección CETis 7';
     const masterDocente: DocenteAutorizado = {
       id: 'DOC-MASTER-DIR',
-      nombre_completo: 'Dirección General / Subdirección CETis 7',
+      nombre_completo: displayNombre,
       rfc: 'DGETI72026DIR',
       correo_institucional: 'direccion@cetis7.edu.mx',
-      academia: 'programacion',
+      academia: 'general',
       rol: 'Subdirector',
-      nivel_acceso: 'editor',
+      nivel_acceso: 'lector',
       clave_acceso: cleanClave,
       estatus_autorizacion: 'AUTORIZADO',
       fecha_alta: new Date().toISOString(),
-      registrado_por: 'Clave Maestra Institucional'
+      registrado_por: 'Acceso Consulta Dirección'
     };
     return { success: true, docente: masterDocente };
   }
@@ -1624,15 +1862,14 @@ export async function autenticarDocentePorClave(
   if (found) {
     const assignedClave = (found.clave_acceso || '').trim().toUpperCase();
     const isAssignedClaveMatch = assignedClave === cleanClave;
-    const isMasterBypass = isMasterKey;
     const isAcademiaClave =
       Boolean(CLAVES_ACADEMIA_AUTORIZADAS[cleanClave]) &&
       CLAVES_ACADEMIA_AUTORIZADAS[cleanClave].academia === found.academia;
 
-    if (!isAssignedClaveMatch && !isMasterBypass && !isAcademiaClave) {
+    if (!isAssignedClaveMatch && !isAcademiaClave) {
       return {
         success: false,
-        error: 'La clave de acceso ingresada es incorrecta para este docente.'
+        error: 'La contraseña o clave de acceso ingresada es incorrecta para este usuario.'
       };
     }
 
@@ -1643,7 +1880,13 @@ export async function autenticarDocentePorClave(
       };
     }
 
-    return { success: true, docente: found };
+    return {
+      success: true,
+      docente: {
+        ...found,
+        nivel_acceso: 'lector'
+      }
+    };
   }
 
   if (CLAVES_ACADEMIA_AUTORIZADAS[cleanClave]) {
@@ -1664,11 +1907,11 @@ export async function autenticarDocentePorClave(
         correo_institucional: `${acadInfo.academia}@cetis7.edu.mx`,
         academia: acadInfo.academia,
         rol: acadInfo.rol,
-        nivel_acceso: 'editor',
+        nivel_acceso: 'lector',
         clave_acceso: cleanClave,
         estatus_autorizacion: 'AUTORIZADO',
         fecha_alta: new Date().toISOString(),
-        registrado_por: 'Clave de Academia'
+        registrado_por: 'Clave de Academia (Solo Consulta)'
       };
       return { success: true, docente: acadDocente };
     }
@@ -1676,13 +1919,16 @@ export async function autenticarDocentePorClave(
 
   return {
     success: false,
-    error: 'No se encontró ningún docente registrado con el correo, RFC o identificador ingresado. Contacta a Dirección (rafajrosales@gmail.com) para tu registro.'
+    error: 'No se encontró ningún docente registrado con el nombre, correo o RFC ingresado. Contacta a Dirección (rafajrosales@gmail.com) para tu registro.'
   };
 }
 
 export async function registrarNuevoDocente(
   datos: Omit<DocenteAutorizado, 'id' | 'fecha_alta'>
 ): Promise<{ success: boolean; error?: string; docente?: DocenteAutorizado }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, error: READ_ONLY_DIRECTION_ERROR };
+  }
   const docentes = getDocentes();
   const cleanRfc = datos.rfc.trim().toUpperCase();
   const cleanClave = datos.clave_acceso.trim().toUpperCase();
@@ -1740,7 +1986,7 @@ export async function registrarNuevoDocente(
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'No se pudo guardar el docente en Firebase.'
+      error: formatFirebaseErrorForUser(error).message
     };
   }
 }
@@ -1749,6 +1995,9 @@ export async function actualizarDocente(
   datos: DocenteAutorizado,
   previousEmail?: string
 ): Promise<{ success: boolean; error?: string; docente?: DocenteAutorizado }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, error: READ_ONLY_DIRECTION_ERROR };
+  }
   const docentes = getDocentes();
   const cleanRfc = datos.rfc.trim().toUpperCase();
   const cleanEmail = normalizeDocenteEmail(datos.correo_institucional);
@@ -1790,7 +2039,7 @@ export async function actualizarDocente(
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'No se pudo actualizar el docente en Firebase.'
+      error: formatFirebaseErrorForUser(error).message
     };
   }
 }
@@ -1799,6 +2048,9 @@ export async function cambiarEstatusDocente(
   id: string,
   nuevoEstatus: 'AUTORIZADO' | 'PENDIENTE' | 'REVOCADO'
 ): Promise<{ success: boolean; error?: string }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, error: READ_ONLY_DIRECTION_ERROR };
+  }
   const target = dbState.docentes.find(d => d.id === id);
   if (!target) return { success: false, error: 'Docente no encontrado.' };
   const updated: DocenteAutorizado = { ...target, estatus_autorizacion: nuevoEstatus };
@@ -1811,7 +2063,7 @@ export async function cambiarEstatusDocente(
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'No se pudo actualizar el estatus del docente.'
+      error: formatFirebaseErrorForUser(error).message
     };
   }
 }
@@ -1820,6 +2072,9 @@ export async function cambiarNivelAccesoDocente(
   id: string,
   nuevoNivel: 'editor' | 'lector'
 ): Promise<{ success: boolean; error?: string }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, error: READ_ONLY_DIRECTION_ERROR };
+  }
   const target = dbState.docentes.find(d => d.id === id);
   if (!target) return { success: false, error: 'Docente no encontrado.' };
   const updated: DocenteAutorizado = { ...target, nivel_acceso: nuevoNivel };
@@ -1832,12 +2087,15 @@ export async function cambiarNivelAccesoDocente(
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'No se pudo actualizar el nivel de acceso del docente.'
+      error: formatFirebaseErrorForUser(error).message
     };
   }
 }
 
 export async function eliminarDocente(id: string): Promise<{ success: boolean; error?: string }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, error: READ_ONLY_DIRECTION_ERROR };
+  }
   try {
     await cloudDeleteDocente(id);
     const nextDocentes = dbState.docentes.filter(d => d.id !== id);
@@ -1847,12 +2105,15 @@ export async function eliminarDocente(id: string): Promise<{ success: boolean; e
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'No se pudo eliminar el docente en Firebase.'
+      error: formatFirebaseErrorForUser(error).message
     };
   }
 }
 
 export async function eliminarEstudiante(numControl: string, curp?: string): Promise<{ success: boolean; error?: string }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, error: READ_ONLY_DIRECTION_ERROR };
+  }
   try {
     await cloudDeleteEstudianteCascade(numControl, curp);
     const nextEval = { ...dbState.evaluaciones };
@@ -1868,7 +2129,7 @@ export async function eliminarEstudiante(numControl: string, curp?: string): Pro
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'No se pudo eliminar el alumno de Firebase.'
+      error: formatFirebaseErrorForUser(error).message
     };
   }
 }
@@ -1953,6 +2214,9 @@ export async function restaurarDesdeRespaldoJSON(jsonString: string): Promise<{
   totalAlumnos?: number;
   totalDocentes?: number;
 }> {
+  if (isSessionReadOnlyDocente()) {
+    return { success: false, mensaje: READ_ONLY_DIRECTION_ERROR };
+  }
   try {
     await requireOnlineFirebase(true);
     const data = JSON.parse(jsonString);
@@ -2009,12 +2273,15 @@ export async function restaurarDesdeRespaldoJSON(jsonString: string): Promise<{
   } catch (err: unknown) {
     return {
       success: false,
-      mensaje: `Error al restaurar respaldo en Firebase: ${err instanceof Error ? err.message : 'Formato inválido'}`
+      mensaje: `Error al restaurar respaldo en Firebase: ${formatFirebaseErrorForUser(err).message}`
     };
   }
 }
 
 export async function reiniciarSoloAlumnos(modo: 'iniciales' | 'limpiar'): Promise<void> {
+  if (isSessionReadOnlyDocente()) {
+    throw new Error(READ_ONLY_DIRECTION_ERROR);
+  }
   await requireOnlineFirebase(true);
   if (modo === 'iniciales') {
     const bundle = buildSeedBundle();
@@ -2031,6 +2298,9 @@ export async function reiniciarSoloAlumnos(modo: 'iniciales' | 'limpiar'): Promi
 }
 
 export async function reiniciarSoloDocentes(modo: 'iniciales' | 'limpiar'): Promise<void> {
+  if (isSessionReadOnlyDocente()) {
+    throw new Error(READ_ONLY_DIRECTION_ERROR);
+  }
   await requireOnlineFirebase(true);
   if (modo === 'iniciales') {
     await cloudSeedDocentesList(DOCENTES_INICIALES);
@@ -2044,11 +2314,17 @@ export async function reiniciarSoloDocentes(modo: 'iniciales' | 'limpiar'): Prom
 }
 
 export async function reiniciarAlumnosYDocentes(modo: 'iniciales' | 'limpiar'): Promise<void> {
+  if (isSessionReadOnlyDocente()) {
+    throw new Error(READ_ONLY_DIRECTION_ERROR);
+  }
   await reiniciarSoloAlumnos(modo);
   await reiniciarSoloDocentes(modo);
 }
 
 export async function resetAllDataToDefault(): Promise<void> {
+  if (isSessionReadOnlyDocente()) {
+    throw new Error(READ_ONLY_DIRECTION_ERROR);
+  }
   await reiniciarAlumnosYDocentes('iniciales');
   for (const ficha of Object.values(FICHAS_ACADEMIA_DEFAULT)) {
     await cloudSaveFichaAcademia(ficha);

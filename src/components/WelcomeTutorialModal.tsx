@@ -299,7 +299,7 @@ export const WelcomeTutorialModal: React.FC<WelcomeTutorialModalProps> = ({
 
                 {/* Specialty quick cards for step 2 */}
                 {current.specialtiesList && (
-                  <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                     {current.specialtiesList.map((spec, i) => {
                       const SpecIcon = spec.icon;
                       return (
@@ -338,7 +338,7 @@ export const WelcomeTutorialModal: React.FC<WelcomeTutorialModalProps> = ({
           </div>
 
           {/* Quick jump to this specific phase button */}
-          <div className="flex items-center justify-between text-xs bg-white p-3 rounded-xl border border-stone-200">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs bg-white p-3 rounded-xl border border-stone-200">
             <span className="text-stone-600 font-medium">
               {!isRegistered 
                 ? '⚠️ Para ingresar a cualquiera de las 3 etapas debes realizar primero tu registro.'
@@ -346,7 +346,7 @@ export const WelcomeTutorialModal: React.FC<WelcomeTutorialModalProps> = ({
             </span>
             <button
               onClick={() => handleFinalizar(current.targetTab)}
-              className="font-bold text-[#721B32] hover:text-[#501323] hover:underline flex items-center gap-1.5 shrink-0 ml-2 cursor-pointer"
+              className="min-h-[40px] sm:min-h-0 font-bold text-[#721B32] hover:text-[#501323] hover:underline flex items-center gap-1.5 shrink-0 sm:ml-2 cursor-pointer self-start sm:self-center"
             >
               {!isRegistered ? (
                 <>
@@ -382,7 +382,7 @@ export const WelcomeTutorialModal: React.FC<WelcomeTutorialModalProps> = ({
               <button
                 type="button"
                 onClick={() => setCurrentStep(prev => prev - 1)}
-                className="px-3 py-2 text-xs font-bold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] sm:min-h-0 px-3 py-2 text-xs font-bold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Anterior</span>

@@ -93,6 +93,43 @@
         "updatedAt"
       ]
     },
+    "EstadisticaAlumno": {
+      "title": "EstadisticaAlumno",
+      "description": "Resumen estadístico sin PII (sin CURP, teléfono, correo ni firma) para consulta de estadísticas de tests, cuestionarios y padrón en Dirección.",
+      "type": "object",
+      "properties": {
+        "num_control": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nombre_completo": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "grupo": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "turno": { "type": "string", "enum": ["MATUTINO"] },
+        "tutor_nombre": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "tutor_parentesco": { "type": "string", "enum": ["Padre", "Madre", "Tutor Legal"] },
+        "tutor_verificado": { "type": "boolean" },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "num_control",
+        "nombre_completo",
+        "grupo",
+        "turno",
+        "tutor_verificado",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "CurpRegistry": {
       "title": "CurpRegistry",
       "description": "Índice normalizado sin PII para garantizar unicidad global de CURP en Firestore.",
@@ -399,6 +436,10 @@
     "/estudiantes/{numControl}": {
       "schema": { "$ref": "#/entities/Estudiante" },
       "description": "Padrón de alumnos (1°A a 1°H, turno matutino) con datos escolares, CURP y autorización del tutor legal."
+    },
+    "/estadisticas_alumnos/{numControl}": {
+      "schema": { "$ref": "#/entities/EstadisticaAlumno" },
+      "description": "Índice estadístico sin PII (grupo, nombre, estado de firma) para consulta de solo lectura en Dirección."
     },
     "/curp_registry/{curp}": {
       "schema": { "$ref": "#/entities/CurpRegistry" },

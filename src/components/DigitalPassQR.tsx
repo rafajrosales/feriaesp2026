@@ -6,6 +6,7 @@ import { getNivelComprension, resolveNivelComprension, COMPRENSION_META } from '
 import { 
   QrCode, 
   Printer, 
+  Download,
   Copy, 
   Check, 
   ShieldCheck, 
@@ -94,6 +95,21 @@ export const DigitalPassQR: React.FC<DigitalPassQRProps> = ({
     window.print();
   };
 
+  const handleDownloadQR = () => {
+    if (!canvasRef.current || !estudiante) return;
+    try {
+      const dataUrl = canvasRef.current.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.href = dataUrl;
+      link.download = `Constancia_QR_CETis7_${estudiante.num_control}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch {
+      // Safe fallback
+    }
+  };
+
   const handleTutorSignatureSuccess = (updatedStudent: Estudiante) => {
     if (onStudentUpdated) {
       onStudentUpdated(updatedStudent);
@@ -102,7 +118,7 @@ export const DigitalPassQR: React.FC<DigitalPassQRProps> = ({
 
   if (!isVirtualCompleted) {
     return (
-      <div className="bg-white rounded-xl border border-stone-200 p-8 shadow-xs text-center max-w-2xl mx-auto space-y-4">
+      <div className="bg-white rounded-xl border border-stone-200 p-4 sm:p-8 shadow-xs text-center max-w-2xl mx-auto space-y-4">
         <div className="w-14 h-14 rounded-full bg-amber-100 text-amber-800 flex items-center justify-center mx-auto">
           <AlertCircle className="w-8 h-8" />
         </div>
@@ -171,11 +187,21 @@ export const DigitalPassQR: React.FC<DigitalPassQRProps> = ({
             </h3>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={handleDownloadQR}
+              className="min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-bold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white transition-all flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+              title="Guardar código QR en tu teléfono"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Guardar QR (.PNG)</span>
+            </button>
+
             {/* Print Button - conditionally styled */}
             <button
               onClick={handlePrint}
-              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 shadow-2xs ${
+              className={`min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 shadow-2xs ${
                 isTutorVerificado
                   ? 'bg-[#721B32] text-white hover:bg-[#5b1528] cursor-pointer'
                   : 'bg-stone-200 text-stone-500 border border-stone-300 cursor-not-allowed'
@@ -193,12 +219,12 @@ export const DigitalPassQR: React.FC<DigitalPassQRProps> = ({
           <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-              <div>
+              <div className="min-w-0">
                 <span className="font-bold text-amber-900 block">
                   Requisito de Validez Oficial DGETI:
                 </span>
                 El pase oficial solo se puede imprimir con la cuenta de correo de tu papá o tutor legal (
-                <code className="font-mono-code font-bold bg-white px-1.5 py-0.2 rounded border border-amber-200">
+                <code className="font-mono-code font-bold bg-white px-1.5 py-0.2 rounded border border-amber-200 break-all">
                   {estudiante.tutor?.correo_tutor || 'correo pendiente'}
                 </code>
                 ) verificada y firmada en la base de datos escolar.
@@ -207,7 +233,7 @@ export const DigitalPassQR: React.FC<DigitalPassQRProps> = ({
 
             <button
               onClick={() => setIsTutorModalOpen(true)}
-              className="px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs shrink-0"
+              className="min-h-[44px] sm:min-h-0 px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs shrink-0 cursor-pointer"
             >
               <PenTool className="w-3.5 h-3.5" />
               Firmar y Verificar Tutor Ahora
@@ -217,16 +243,16 @@ export const DigitalPassQR: React.FC<DigitalPassQRProps> = ({
 
         {/* Success confirmation if verified */}
         {isTutorVerificado && (
-          <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between text-xs text-emerald-950">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>
-                <strong>Tutor Verificado:</strong> {estudiante.tutor?.nombre_tutor} ({estudiante.tutor?.parentesco}) · Correo: <code className="font-mono-code">{estudiante.tutor?.correo_tutor}</code>
+          <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-emerald-950">
+            <div className="flex items-start sm:items-center gap-2 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
+              <span className="break-words">
+                <strong>Tutor Verificado:</strong> {estudiante.tutor?.nombre_tutor} ({estudiante.tutor?.parentesco}) · Correo: <code className="font-mono-code break-all">{estudiante.tutor?.correo_tutor}</code>
               </span>
             </div>
             <button
               onClick={() => setIsTutorModalOpen(true)}
-              className="text-emerald-800 hover:underline text-[11px] font-semibold"
+              className="text-emerald-800 hover:underline text-[11px] font-semibold self-start sm:self-center shrink-0 cursor-pointer"
             >
               Ver / Editar Firma
             </button>
@@ -235,7 +261,7 @@ export const DigitalPassQR: React.FC<DigitalPassQRProps> = ({
       </div>
 
       {/* Credential Printable Card */}
-      <div className="bg-white rounded-2xl border-2 border-stone-300 p-6 max-w-xl mx-auto shadow-md print-shadow-none print-border print-break-inside-avoid">
+      <div className="bg-white rounded-2xl border-2 border-stone-300 p-4 sm:p-6 max-w-xl mx-auto shadow-md print-shadow-none print-border print-break-inside-avoid">
         {/* Header Institution */}
         <div className="border-b-2 border-[#721B32] pb-3 text-center space-y-1">
           <div className="flex items-center justify-between px-2">
@@ -334,7 +360,7 @@ export const DigitalPassQR: React.FC<DigitalPassQRProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 text-[11px]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
             <div>
               <span className="text-stone-500 block text-[10px]">Tutor Legal Registrado:</span>
               <strong className="text-stone-900 block truncate">{estudiante.tutor?.nombre_tutor}</strong>

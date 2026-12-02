@@ -129,10 +129,10 @@ export const VocationalResultDetails: React.FC<VocationalResultDetailsProps> = (
           <table className="w-full text-left text-xs">
             <thead className="bg-[#721B32] text-white uppercase text-[10px] tracking-wider">
               <tr>
-                <th className="p-3">Especialidad</th>
-                <th className="p-3 text-center">Reactivos Acertados</th>
-                <th className="p-3 text-center">Puntaje Total / 40</th>
-                <th className="p-3 text-right">Porcentaje de Afinidad %</th>
+                <th className="px-2.5 py-2.5 sm:p-3">Especialidad</th>
+                <th className="px-2.5 py-2.5 sm:p-3 text-center">Reactivos Acertados</th>
+                <th className="px-2.5 py-2.5 sm:p-3 text-center">Puntaje Total / 40</th>
+                <th className="px-2.5 py-2.5 sm:p-3 text-right">Porcentaje de Afinidad %</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-200">
@@ -145,7 +145,7 @@ export const VocationalResultDetails: React.FC<VocationalResultDetailsProps> = (
                     key={spec.id}
                     className={isTop ? 'bg-amber-50/60 font-semibold' : 'hover:bg-stone-50'}
                   >
-                    <td className="p-3">
+                    <td className="px-2.5 py-2.5 sm:p-3">
                       <div className="flex items-center gap-2">
                         <span
                           className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -159,13 +159,13 @@ export const VocationalResultDetails: React.FC<VocationalResultDetailsProps> = (
                         )}
                       </div>
                     </td>
-                    <td className="p-3 text-center font-mono-code text-stone-700">
+                    <td className="px-2.5 py-2.5 sm:p-3 text-center font-mono-code text-stone-700">
                       {pts} reactivo{pts === 1 ? '' : 's'}
                     </td>
-                    <td className="p-3 text-center font-mono-code font-bold text-stone-900">
+                    <td className="px-2.5 py-2.5 sm:p-3 text-center font-mono-code font-bold text-stone-900">
                       {pts} / {totalRespondidos}
                     </td>
-                    <td className="p-3 text-right">
+                    <td className="px-2.5 py-2.5 sm:p-3 text-right">
                       <div className="inline-flex items-center gap-2 justify-end min-w-[110px]">
                         <div className="w-16 h-2 bg-stone-200 rounded-full overflow-hidden hidden sm:block">
                           <div
@@ -252,7 +252,7 @@ export const VocationalResultDetails: React.FC<VocationalResultDetailsProps> = (
           <button
             type="button"
             onClick={() => setMostrarHojaRespuestas(prev => !prev)}
-            className="w-full px-4 py-3 bg-stone-50 hover:bg-stone-100 transition-colors flex items-center justify-between text-xs font-bold text-stone-800 cursor-pointer"
+            className="w-full min-h-[44px] px-3.5 sm:px-4 py-3 bg-stone-50 hover:bg-stone-100 transition-colors flex items-center justify-between text-xs font-bold text-stone-800 cursor-pointer gap-2 text-left"
           >
             <span className="flex items-center gap-2">
               <FileCheck2 className="w-4 h-4 text-[#721B32]" />

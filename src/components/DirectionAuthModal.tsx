@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { setSesionActiva, SesionUsuario, autenticarDocentePorClave } from '../services/storage';
+import { formatFirebaseErrorForUser } from '../services/firebase';
 import type { DocenteAcceso } from '../types';
 
 interface DirectionAuthModalProps {
@@ -21,6 +22,7 @@ interface DirectionAuthModalProps {
   docenteAcceso?: DocenteAcceso | null;
   isAuthorizedDocente?: boolean;
   onGoogleSignIn?: () => Promise<void> | void;
+  onGoogleSignInRedirect?: () => Promise<void> | void;
   onGoogleSignOut?: () => Promise<void> | void;
   authLoading?: boolean;
   authError?: string | null;
@@ -35,16 +37,18 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
   docenteAcceso = null,
   isAuthorizedDocente = false,
   onGoogleSignIn,
+  onGoogleSignInRedirect,
   onGoogleSignOut,
   authLoading = false,
   authError = null
 }) => {
-  if (!isOpen) return null;
-
   const [docenteIdentificador, setDocenteIdentificador] = useState('');
   const [docenteClave, setDocenteClave] = useState('');
   const [docenteLoginError, setDocenteLoginError] = useState<string | null>(null);
   const [authMode, setAuthMode] = useState<'admin' | 'docente_clave'>('admin');
+  const [docenteSubmitting, setDocenteSubmitting] = useState(false);
+
+  if (!isOpen) return null;
 
   const canEnterDirection = Boolean(firebaseUser?.emailVerified && (isGoogleAdmin || isAuthorizedDocente));
 
@@ -66,8 +70,6 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
     onClose();
   };
 
-  const [docenteSubmitting, setDocenteSubmitting] = useState(false);
-
   const handleDocenteClaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setDocenteLoginError(null);
@@ -78,21 +80,21 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
         setDocenteLoginError(res.error || 'Credenciales de docente inválidas.');
         return;
       }
-      const isMaster = res.docente.id === 'DOC-MASTER-DIR';
       const sesionDoc: SesionUsuario = {
         tipo: 'docente',
-        esAdmin: isMaster,
-        esEditor: isMaster || res.docente.nivel_acceso === 'editor',
+        esAdmin: false,
+        esEditor: false,
+        soloLectura: true,
         rolDocente: res.docente.rol,
         docenteId: res.docente.id,
         docenteEmail: res.docente.correo_institucional,
-        nombre: `${res.docente.nombre_completo} (${res.docente.rol} - ${res.docente.nivel_acceso === 'editor' ? 'Editor' : 'Lector'})`
+        nombre: `${res.docente.nombre_completo} (${res.docente.rol} - Solo Consulta)`
       };
       setSesionActiva(sesionDoc);
       onAuthSuccess(sesionDoc);
       onClose();
     } catch (err: unknown) {
-      setDocenteLoginError(err instanceof Error ? err.message : 'Error al validar credenciales en Firebase.');
+      setDocenteLoginError(formatFirebaseErrorForUser(err).message);
     } finally {
       setDocenteSubmitting(false);
     }
@@ -131,12 +133,12 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 sm:p-6 space-y-4">
+        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
           <div className="flex border-b border-stone-200 text-xs font-semibold">
             <button
               type="button"
               onClick={() => setAuthMode('admin')}
-              className={`flex-1 py-2 text-center border-b-2 transition-colors cursor-pointer ${
+              className={`flex-1 min-h-[44px] py-2 text-center border-b-2 transition-colors cursor-pointer ${
                 authMode === 'admin'
                   ? 'border-[#721B32] text-[#721B32] font-bold bg-stone-50'
                   : 'border-transparent text-stone-500 hover:text-stone-800'
@@ -147,13 +149,13 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
             <button
               type="button"
               onClick={() => setAuthMode('docente_clave')}
-              className={`flex-1 py-2 text-center border-b-2 transition-colors cursor-pointer ${
+              className={`flex-1 min-h-[44px] py-2 text-center border-b-2 transition-colors cursor-pointer ${
                 authMode === 'docente_clave'
                   ? 'border-[#721B32] text-[#721B32] font-bold bg-stone-50'
                   : 'border-transparent text-stone-500 hover:text-stone-800'
               }`}
             >
-              Docente (Clave / PIN)
+              Nombre y Contraseña (Consulta)
             </button>
           </div>
 
@@ -167,9 +169,21 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
               </div>
 
               {authError && (
-                <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-900 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <div className="flex-1 font-medium">{authError}</div>
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="flex-1 space-y-2">
+                    <div className="font-medium break-words">{authError}</div>
+                    {onGoogleSignInRedirect && (
+                      <button
+                        type="button"
+                        disabled={authLoading}
+                        onClick={() => void onGoogleSignInRedirect()}
+                        className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#721B32] hover:bg-[#5b1528] text-white font-bold text-[11px] cursor-pointer disabled:opacity-60"
+                      >
+                        Abrir Google en esta misma pestaña (sin popup)
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -193,7 +207,7 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="w-full sm:flex-1 py-2.5 text-xs font-bold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl transition-colors cursor-pointer"
+                  className="w-full sm:flex-1 min-h-[44px] py-2.5 text-xs font-bold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -202,7 +216,7 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
                   <button
                     type="button"
                     onClick={handleEnterDirection}
-                    className="w-full sm:flex-1 py-2.5 text-xs font-bold text-white bg-[#721B32] hover:bg-[#5b1528] rounded-xl shadow-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="w-full sm:flex-1 min-h-[44px] py-2.5 text-xs font-bold text-white bg-[#721B32] hover:bg-[#5b1528] rounded-xl shadow-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <ShieldCheck className="w-4 h-4 text-amber-300" />
                     <span>Entrar a Dirección</span>
@@ -213,7 +227,7 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
                       type="button"
                       disabled={authLoading}
                       onClick={() => void onGoogleSignIn()}
-                      className="w-full sm:flex-1 py-2.5 text-xs font-bold text-white bg-[#721B32] hover:bg-[#5b1528] disabled:opacity-60 rounded-xl shadow-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full sm:flex-1 min-h-[44px] py-2.5 text-xs font-bold text-white bg-[#721B32] hover:bg-[#5b1528] disabled:opacity-60 rounded-xl shadow-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <ShieldCheck className="w-4 h-4 text-amber-300" />
                       <span>{authLoading ? 'Conectando...' : 'Autenticar con Google'}</span>
@@ -224,8 +238,8 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
             </div>
           ) : (
             <form onSubmit={handleDocenteClaveSubmit} className="space-y-4">
-              <div className="bg-amber-50 border border-amber-200 p-3 rounded-xl text-xs text-amber-950 leading-relaxed">
-                <strong>Acceso Docente por Clave (Sin Google):</strong> Ingresa el correo o RFC registrado por el administrador y tu clave de acceso o PIN asignado.
+              <div className="bg-blue-50 border border-blue-200 p-3 rounded-xl text-xs text-blue-950 leading-relaxed">
+                <strong>Consulta de Estadísticas vía Dirección (Sin Google):</strong> Ingresa tu <strong>nombre completo</strong> (o correo/RFC) y tu <strong>contraseña / clave</strong> para ver estadísticas del Test Vocacional y Cuestionarios de Especialidades en <strong>Modo Solo Consulta</strong> (sin permisos para modificar ni eliminar datos).
               </div>
 
               {docenteLoginError && (
@@ -237,21 +251,23 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-stone-800 mb-1">
-                  Correo Institucional o RFC *
+                  Nombre Completo, Correo o RFC *
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Ej. profesor@cetis7.edu.mx o EASM78..."
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  placeholder="Ej. Ing. Marco Antonio Estrada Ruiz o correo/RFC"
                   value={docenteIdentificador}
                   onChange={e => setDocenteIdentificador(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs border border-stone-300 rounded-xl font-mono-code focus:ring-2 focus:ring-[#721B32] focus:outline-none"
+                  className="w-full px-3.5 py-2.5 text-base sm:text-xs border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#721B32] focus:outline-none"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-stone-800 mb-1">
-                  Clave de Acceso / PIN *
+                  Contraseña / Clave de Acceso *
                 </label>
                 <input
                   type="password"
@@ -259,7 +275,7 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
                   placeholder="Ej. PROG2026"
                   value={docenteClave}
                   onChange={e => setDocenteClave(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs border border-stone-300 rounded-xl font-mono-code focus:ring-2 focus:ring-[#721B32] focus:outline-none"
+                  className="w-full px-3.5 py-2.5 text-base sm:text-xs border border-stone-300 rounded-xl font-mono-code focus:ring-2 focus:ring-[#721B32] focus:outline-none"
                 />
               </div>
 
@@ -267,17 +283,17 @@ export const DirectionAuthModal: React.FC<DirectionAuthModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="w-full sm:flex-1 py-2.5 text-xs font-bold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl transition-colors cursor-pointer"
+                  className="w-full sm:flex-1 min-h-[44px] py-2.5 text-xs font-bold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={docenteSubmitting}
-                  className="w-full sm:flex-1 py-2.5 text-xs font-bold text-white bg-[#721B32] hover:bg-[#5b1528] disabled:opacity-60 rounded-xl shadow-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full sm:flex-1 min-h-[44px] py-2.5 text-xs font-bold text-white bg-[#721B32] hover:bg-[#5b1528] disabled:opacity-60 rounded-xl shadow-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <ShieldCheck className="w-4 h-4 text-amber-300" />
-                  <span>{docenteSubmitting ? 'Validando...' : 'Entrar como Docente'}</span>
+                  <span>{docenteSubmitting ? 'Validando...' : 'Consultar Estadísticas'}</span>
                 </button>
               </div>
             </form>

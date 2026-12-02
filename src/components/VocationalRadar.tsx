@@ -42,7 +42,7 @@ export const VocationalRadar: React.FC<VocationalRadarProps> = ({ evaluacion }) 
   const levels = [0.25, 0.5, 0.75, 1];
 
   return (
-    <div className="bg-white rounded-xl border border-stone-200 p-5 shadow-xs">
+    <div className="bg-white rounded-xl border border-stone-200 p-3.5 sm:p-5 shadow-xs">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-200 pb-3 mb-4">
         <div>
           <span className="text-xs uppercase tracking-wider text-stone-500 font-medium">
@@ -52,13 +52,13 @@ export const VocationalRadar: React.FC<VocationalRadarProps> = ({ evaluacion }) 
             Radar Vocacional: Intereses/Metas vs. Actividades/Habilidades
           </h4>
         </div>
-        <div className="flex items-center gap-4 text-xs font-medium">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs font-medium">
           <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-xs bg-[#721B32] inline-block"></span>
+            <span className="w-3 h-3 rounded-xs bg-[#721B32] inline-block shrink-0"></span>
             <span className="text-stone-700">Actividades y Habilidades (P2+P3)</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-xs bg-[#047857] inline-block"></span>
+            <span className="w-3 h-3 rounded-xs bg-[#047857] inline-block shrink-0"></span>
             <span className="text-stone-700">Intereses y Metas (P1+P4)</span>
           </div>
         </div>
@@ -66,8 +66,13 @@ export const VocationalRadar: React.FC<VocationalRadarProps> = ({ evaluacion }) 
 
       <div className="flex flex-col lg:flex-row items-center gap-6 justify-center">
         {/* SVG Radar */}
-        <div className="relative shrink-0 flex items-center justify-center">
-          <svg width={size} height={size} className="overflow-visible">
+        <div className="relative w-full max-w-[400px] shrink-0 flex items-center justify-center overflow-hidden">
+          <svg
+            viewBox="-85 -30 490 380"
+            className="w-full h-auto"
+            role="img"
+            aria-label="Gráfica de Radar Vocacional de 4 especialidades"
+          >
             {/* Concentric diamond grid rings */}
             {levels.map((lvl, idx) => {
               const r = radius * lvl;

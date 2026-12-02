@@ -27,6 +27,10 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  setPersistence,
+  browserLocalPersistence,
   signOut,
   onAuthStateChanged,
   User
@@ -81,6 +85,7 @@ function createFirestoreInstance(): Firestore {
 
 export const db: Firestore = createFirestoreInstance();
 export const auth = getAuth(app);
+void setPersistence(auth, browserLocalPersistence).catch(() => {});
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -94,6 +99,7 @@ export const COLLECTIONS = {
   ADMINS: 'admins',
   ACCESOS_GOOGLE: 'accesos_google',
   ESTUDIANTES: 'estudiantes',
+  ESTADISTICAS_ALUMNOS: 'estadisticas_alumnos',
   CURP_REGISTRY: 'curp_registry',
   DOCENTES: 'docentes',
   DOCENTE_ACCESOS: 'docente_accesos',
@@ -182,7 +188,29 @@ export function formatFirebaseErrorForUser(rawError: unknown): {
       ? rawError
       : String(rawError ?? '');
 
-  if (isFirestoreQuotaError(raw)) {
+  let innerError = raw;
+  let opContext = '';
+  if (raw.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as {
+        error?: unknown;
+        operationType?: unknown;
+        path?: unknown;
+      };
+      if (parsed && typeof parsed.error === 'string' && parsed.error.trim()) {
+        innerError = parsed.error.trim();
+        const op = typeof parsed.operationType === 'string' ? parsed.operationType : '';
+        const path = typeof parsed.path === 'string' ? parsed.path : '';
+        if (op || path) {
+          opContext = ` (${[op, path].filter(Boolean).join(': ')})`;
+        }
+      }
+    } catch {
+      // Keep raw string when not valid JSON
+    }
+  }
+
+  if (isFirestoreQuotaError(innerError) || isFirestoreQuotaError(raw)) {
     return {
       isQuota: true,
       title: 'Límite diario de lecturas gratuitas de Firestore alcanzado',
@@ -193,10 +221,53 @@ export function formatFirebaseErrorForUser(rawError: unknown): {
     };
   }
 
+  const lower = innerError.toLowerCase();
+  if (
+    lower.includes('permission-denied') ||
+    lower.includes('missing or insufficient permissions')
+  ) {
+    return {
+      isQuota: false,
+      title: 'Permisos insuficientes en Firebase',
+      message: `No se tienen permisos suficientes para completar la operación${opContext}. Verifica tu sesión institucional e intenta nuevamente.`
+    };
+  }
+
+  if (
+    lower.includes('unavailable') ||
+    lower.includes('could not reach cloud firestore') ||
+    lower.includes('failed to get document because the client is offline') ||
+    lower.includes('network')
+  ) {
+    return {
+      isQuota: false,
+      title: 'Conexión inestable con la nube',
+      message:
+        'No se pudo establecer comunicación estable con Firebase en este momento. Verifica tu conexión a internet e intenta nuevamente.'
+    };
+  }
+
+  if (
+    lower.includes('ventana emergente') ||
+    lower.includes('popup') ||
+    lower.includes('dominios autorizados') ||
+    lower.includes('google auth') ||
+    lower.includes('escudos') ||
+    lower.includes('navegador bloqueó') ||
+    lower.includes('cuenta de google') ||
+    lower.includes('acceso con google')
+  ) {
+    return {
+      isQuota: false,
+      title: 'Acceso con Google pendiente',
+      message: innerError
+    };
+  }
+
   return {
     isQuota: false,
     title: 'Error de sincronización con Base Única Firebase',
-    message: raw
+    message: innerError || 'Ocurrió un problema inesperado al comunicarse con la base de datos.'
   };
 }
 
@@ -341,6 +412,17 @@ export function hasVerifiedFirebaseUser(): boolean {
   return Boolean(auth.currentUser && auth.currentUser.emailVerified);
 }
 
+const GOOGLE_REDIRECT_PENDING_KEY = 'cetis7_google_redirect_pending';
+
+export function isRunningInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 export async function signInWithGooglePopup(): Promise<User | null> {
   try {
     const result = await signInWithPopup(auth, googleProvider);
@@ -351,6 +433,47 @@ export async function signInWithGooglePopup(): Promise<User | null> {
       return null;
     }
     throw error;
+  }
+}
+
+export async function signInWithGoogleRedirect(): Promise<void> {
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, String(Date.now()));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  await signInWithRedirect(auth, googleProvider);
+}
+
+export async function consumeGoogleRedirectResult(): Promise<{
+  user: User | null;
+  hadPendingRedirect: boolean;
+}> {
+  let hadPendingRedirect = false;
+  try {
+    if (typeof window !== 'undefined') {
+      hadPendingRedirect = Boolean(window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY));
+    }
+  } catch {
+    hadPendingRedirect = false;
+  }
+
+  try {
+    const result = await getRedirectResult(auth);
+    return {
+      user: result?.user ?? null,
+      hadPendingRedirect
+    };
+  } finally {
+    try {
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
   }
 }
 
@@ -539,6 +662,40 @@ export async function cloudCheckNumControlAvailable(numControl: string): Promise
   }
 }
 
+function normalizeParentescoEstadistica(
+  parentesco?: string
+): 'Padre' | 'Madre' | 'Tutor Legal' {
+  if (parentesco === 'Padre' || parentesco === 'Madre' || parentesco === 'Tutor Legal') {
+    return parentesco;
+  }
+  return 'Tutor Legal';
+}
+
+function buildEstadisticaAlumnoPayload(
+  est: Estudiante,
+  ownerUid: string,
+  createdAt?: unknown
+): Record<string, unknown> {
+  const rawNombre = (est.nombre_completo || '').trim().slice(0, 150);
+  const nombreCompleto = rawNombre.length >= 2 ? rawNombre : 'Estudiante';
+  const grupo = (est.grupo || '1°A').trim().slice(0, 20) || '1°A';
+  const tutorNombre = (est.tutor?.nombre_tutor || 'No asignado').trim().slice(0, 150) || 'No asignado';
+  const tutorParentesco = normalizeParentescoEstadistica(est.tutor?.parentesco);
+
+  return {
+    num_control: est.num_control.trim(),
+    nombre_completo: nombreCompleto,
+    grupo,
+    turno: 'MATUTINO',
+    tutor_nombre: tutorNombre,
+    tutor_parentesco: tutorParentesco,
+    tutor_verificado: Boolean(est.tutor?.verificado),
+    ownerUid,
+    createdAt: createdAt ?? serverTimestamp(),
+    updatedAt: serverTimestamp()
+  };
+}
+
 export async function cloudRegisterEstudianteAtomic(estudiante: Estudiante): Promise<Estudiante> {
   const { user } = await requireOnlineFirebase(false);
   const cleanNC = estudiante.num_control.trim();
@@ -546,6 +703,7 @@ export async function cloudRegisterEstudianteAtomic(estudiante: Estudiante): Pro
   const ownerUid = estudiante.ownerUid || user.uid;
 
   const estRef = doc(db, COLLECTIONS.ESTUDIANTES, cleanNC);
+  const estStatsRef = doc(db, COLLECTIONS.ESTADISTICAS_ALUMNOS, cleanNC);
   const curpRef = doc(db, COLLECTIONS.CURP_REGISTRY, cleanCurp);
 
   try {
@@ -582,6 +740,7 @@ export async function cloudRegisterEstudianteAtomic(estudiante: Estudiante): Pro
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     });
+    batch.set(estStatsRef, buildEstadisticaAlumnoPayload(normalized, ownerUid));
     batch.set(curpRef, {
       curp: cleanCurp,
       num_control: cleanNC,
@@ -604,15 +763,20 @@ export async function cloudSaveEstudiante(estudiante: Estudiante): Promise<void>
   await requireOnlineFirebase(false);
   const cleanNC = estudiante.num_control.trim();
   const estRef = doc(db, COLLECTIONS.ESTUDIANTES, cleanNC);
+  const statsRef = doc(db, COLLECTIONS.ESTADISTICAS_ALUMNOS, cleanNC);
   const path = `${COLLECTIONS.ESTUDIANTES}/${cleanNC}`;
 
   try {
-    const snap = await getCachedOrServerDoc(estRef);
+    const [snap, statsSnap] = await Promise.all([
+      getCachedOrServerDoc(estRef),
+      getCachedOrServerDoc(statsRef)
+    ]);
     if (!snap.exists()) {
       await cloudRegisterEstudianteAtomic({ ...estudiante, turno: 'MATUTINO' });
       return;
     }
     const existingData = snap.data() as Record<string, unknown>;
+    const ownerUid = String(existingData.ownerUid || '');
     const sanitized = sanitizeForFirestore({
       ...estudiante,
       turno: 'MATUTINO'
@@ -626,7 +790,15 @@ export async function cloudSaveEstudiante(estudiante: Estudiante): Promise<void>
       createdAt: existingData.createdAt,
       updatedAt: serverTimestamp()
     };
-    await setDoc(estRef, payload);
+    const statsPayload = buildEstadisticaAlumnoPayload(
+      { ...estudiante, num_control: cleanNC, turno: 'MATUTINO' },
+      ownerUid,
+      statsSnap.exists() ? statsSnap.data()?.createdAt : serverTimestamp()
+    );
+    const batch = writeBatch(db);
+    batch.set(estRef, payload);
+    batch.set(statsRef, statsPayload);
+    await batch.commit();
   } catch (error) {
     if (error instanceof Error && (error.message.includes('ya está registrada') || error.message.includes('ya se encuentra asignado'))) {
       throw error;
@@ -650,6 +822,7 @@ export async function cloudDeleteEstudianteCascade(numControl: string, curp?: st
 
     const batch = writeBatch(db);
     batch.delete(doc(db, COLLECTIONS.ESTUDIANTES, cleanNC));
+    batch.delete(doc(db, COLLECTIONS.ESTADISTICAS_ALUMNOS, cleanNC));
     batch.delete(doc(db, COLLECTIONS.EVALUACIONES, cleanNC));
     batch.delete(doc(db, COLLECTIONS.PROGRESOS, cleanNC));
     if (resolvedCurp) {
@@ -1130,8 +1303,9 @@ async function commitOperationsInChunks(
 export async function cloudWipeEstudiantes(): Promise<void> {
   await requireOnlineFirebase(true);
   try {
-    const [estSnap, curpSnap, evalSnap, progSnap] = await Promise.all([
+    const [estSnap, statsSnap, curpSnap, evalSnap, progSnap] = await Promise.all([
       getDocs(collection(db, COLLECTIONS.ESTUDIANTES)),
+      getDocs(collection(db, COLLECTIONS.ESTADISTICAS_ALUMNOS)),
       getDocs(collection(db, COLLECTIONS.CURP_REGISTRY)),
       getDocs(collection(db, COLLECTIONS.EVALUACIONES)),
       getDocs(collection(db, COLLECTIONS.PROGRESOS))
@@ -1140,6 +1314,7 @@ export async function cloudWipeEstudiantes(): Promise<void> {
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
     evalSnap.docs.forEach(d => ops.push(b => b.delete(d.ref)));
     progSnap.docs.forEach(d => ops.push(b => b.delete(d.ref)));
+    statsSnap.docs.forEach(d => ops.push(b => b.delete(d.ref)));
     estSnap.docs.forEach(d => ops.push(b => b.delete(d.ref)));
     curpSnap.docs.forEach(d => ops.push(b => b.delete(d.ref)));
 
@@ -1192,6 +1367,12 @@ export async function cloudSeedEstudiantesWithRelations(
         updatedAt: serverTimestamp()
       };
       studentOps.push(b => b.set(doc(db, COLLECTIONS.ESTUDIANTES, cleanNC), estPayload));
+      studentOps.push(b =>
+        b.set(
+          doc(db, COLLECTIONS.ESTADISTICAS_ALUMNOS, cleanNC),
+          buildEstadisticaAlumnoPayload({ ...est, num_control: cleanNC, turno: 'MATUTINO' }, ownerUid)
+        )
+      );
       studentOps.push(b =>
         b.set(doc(db, COLLECTIONS.CURP_REGISTRY, cleanCurp), {
           curp: cleanCurp,
@@ -1534,6 +1715,363 @@ export function subscribeAppDatabase(
 
   // Docentes & Accesos Google are loaded on-demand (with local cache) instead of permanent
   // boot-time onSnapshot listeners to protect Firestore daily read quota.
+  return () => {
+    unsubs.forEach(fn => fn());
+  };
+}
+
+export async function cloudSyncMissingEstadisticasAlumnos(): Promise<void> {
+  const { user, isAdmin } = await requireOnlineFirebase(false);
+  if (!isAdmin) return;
+  try {
+    const [estSnap, statsSnap] = await Promise.all([
+      getDocs(collection(db, COLLECTIONS.ESTUDIANTES)),
+      getDocs(collection(db, COLLECTIONS.ESTADISTICAS_ALUMNOS))
+    ]);
+    const existingStats = new Map<string, Record<string, unknown>>();
+    statsSnap.docs.forEach(d => existingStats.set(d.id, d.data() as Record<string, unknown>));
+
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    for (const d of estSnap.docs) {
+      const est = d.data() as Estudiante;
+      const nc = (est.num_control || d.id || '').trim();
+      if (!nc || nc.includes('/')) continue;
+      const ownerUid = (est.ownerUid || user.uid).trim();
+      const prev = existingStats.get(nc);
+      const rawNombre = (est.nombre_completo || '').trim().slice(0, 150);
+      const nextNombre = rawNombre.length >= 2 ? rawNombre : 'Estudiante';
+      const nextGrupo = (est.grupo || '1°A').trim().slice(0, 20) || '1°A';
+      const nextTutorNombre = (est.tutor?.nombre_tutor || 'No asignado').trim().slice(0, 150) || 'No asignado';
+      const nextParentesco = normalizeParentescoEstadistica(est.tutor?.parentesco);
+      const nextTutorVerif = Boolean(est.tutor?.verificado);
+
+      const needsSync =
+        !prev ||
+        prev.nombre_completo !== nextNombre ||
+        prev.grupo !== nextGrupo ||
+        prev.tutor_nombre !== nextTutorNombre ||
+        prev.tutor_parentesco !== nextParentesco ||
+        prev.tutor_verificado !== nextTutorVerif ||
+        prev.ownerUid !== ownerUid;
+
+      if (!needsSync) continue;
+
+      ops.push(b =>
+        b.set(
+          doc(db, COLLECTIONS.ESTADISTICAS_ALUMNOS, nc),
+          buildEstadisticaAlumnoPayload(
+            {
+              ...est,
+              num_control: nc,
+              nombre_completo: nextNombre,
+              grupo: nextGrupo,
+              turno: 'MATUTINO',
+              tutor: {
+                ...(est.tutor || {
+                  nombre_tutor: nextTutorNombre,
+                  parentesco: nextParentesco,
+                  correo_tutor: '',
+                  telefono_tutor: '',
+                  verificado: nextTutorVerif
+                }),
+                nombre_tutor: nextTutorNombre,
+                parentesco: nextParentesco,
+                verificado: nextTutorVerif
+              }
+            },
+            ownerUid,
+            prev?.createdAt
+          )
+        )
+      );
+    }
+
+    if (ops.length > 0) {
+      await commitOperationsInChunks(ops);
+    }
+  } catch (err) {
+    console.warn('No se pudo sincronizar estadisticas_alumnos:', err);
+  }
+}
+
+export async function cloudSyncOwnedEstadisticasAlumnos(estudiantes: Estudiante[]): Promise<void> {
+  if (!estudiantes.length) return;
+  try {
+    const { user } = await requireOnlineFirebase(false);
+    for (const est of estudiantes) {
+      const nc = (est.num_control || '').trim();
+      if (!nc || nc.includes('/')) continue;
+      const ownerUid = (est.ownerUid || '').trim();
+      if (!ownerUid || ownerUid !== user.uid) continue;
+
+      const statsRef = doc(db, COLLECTIONS.ESTADISTICAS_ALUMNOS, nc);
+      const snap = await getDoc(statsRef);
+      const rawNombre = (est.nombre_completo || '').trim().slice(0, 150);
+      const nextNombre = rawNombre.length >= 2 ? rawNombre : 'Estudiante';
+      const nextGrupo = (est.grupo || '1°A').trim().slice(0, 20) || '1°A';
+      const nextTutorNombre = (est.tutor?.nombre_tutor || 'No asignado').trim().slice(0, 150) || 'No asignado';
+      const nextParentesco = normalizeParentescoEstadistica(est.tutor?.parentesco);
+      const nextTutorVerif = Boolean(est.tutor?.verificado);
+
+      if (!snap.exists()) {
+        await setDoc(statsRef, buildEstadisticaAlumnoPayload({ ...est, num_control: nc }, ownerUid));
+        continue;
+      }
+
+      const prev = snap.data() as Record<string, unknown>;
+      if (String(prev.ownerUid || '') !== user.uid) continue;
+
+      const needsSync =
+        prev.nombre_completo !== nextNombre ||
+        prev.grupo !== nextGrupo ||
+        prev.tutor_nombre !== nextTutorNombre ||
+        prev.tutor_parentesco !== nextParentesco ||
+        prev.tutor_verificado !== nextTutorVerif;
+
+      if (needsSync) {
+        await setDoc(
+          statsRef,
+          buildEstadisticaAlumnoPayload({ ...est, num_control: nc }, ownerUid, prev.createdAt)
+        );
+      }
+    }
+  } catch (err) {
+    console.warn('No se pudo autosincronizar estadisticas_alumnos del alumno:', err);
+  }
+}
+
+export interface DirectionReadOnlyCallbacks {
+  onEstudiantes: (list: Estudiante[]) => void;
+  onEvaluaciones: (dict: Record<string, EvaluacionVocacional>) => void;
+  onProgresos: (dict: Record<string, ProgresoVirtual>) => void;
+  onFichas: (dict: Record<string, FichaAcademiaReq>) => void;
+  onOficio: (oficio: OficioCircular | null) => void;
+  onDocentes: (list: DocenteAutorizado[]) => void;
+  onError: (err: Error) => void;
+}
+
+export interface DirectionReadOnlyOptions {
+  canReadEstudiantesDirect?: boolean;
+}
+
+export function subscribeDirectionReadOnlyStats(
+  callbacks: DirectionReadOnlyCallbacks,
+  options?: DirectionReadOnlyOptions
+): () => void {
+  const unsubs: Array<() => void> = [];
+
+  const statsEstMap = new Map<string, Estudiante>();
+  const directEstMap = new Map<string, Estudiante>();
+  let statsSnapshotReceived = false;
+  let directSnapshotReceived = !options?.canReadEstudiantesDirect;
+  let currentEvals: Record<string, EvaluacionVocacional> = {};
+  let currentProgs: Record<string, ProgresoVirtual> = {};
+
+  const emitMergedEstudiantes = () => {
+    const merged = new Map<string, Estudiante>();
+    statsEstMap.forEach((est, nc) => merged.set(nc, est));
+    directEstMap.forEach((est, nc) => {
+      merged.set(nc, est);
+    });
+
+    const allNCs = new Set<string>([
+      ...Object.keys(currentEvals),
+      ...Object.keys(currentProgs)
+    ]);
+
+    allNCs.forEach(nc => {
+      if (!nc || merged.has(nc)) return;
+      const prog = currentProgs[nc];
+      merged.set(nc, {
+        num_control: nc,
+        nombre_completo: `Estudiante (${nc})`,
+        grupo: 'Pendiente de sincronización',
+        turno: 'MATUTINO',
+        correo_institucional: '',
+        curp: '',
+        tutor: {
+          nombre_tutor: 'Pendiente de sincronización',
+          parentesco: 'Tutor Legal',
+          correo_tutor: '',
+          telefono_tutor: '',
+          verificado: Boolean(prog?.estatus_fase_virtual === 'COMPLETADO')
+        }
+      });
+    });
+
+    callbacks.onEstudiantes(Array.from(merged.values()));
+  };
+
+  const handleListenerErr = (path: string, err: unknown) => {
+    try {
+      handleFirestoreError(err, OperationType.LIST, path);
+    } catch (wrapped) {
+      callbacks.onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+    }
+  };
+
+  if (options?.canReadEstudiantesDirect) {
+    unsubs.push(
+      onSnapshot(
+        collection(db, COLLECTIONS.ESTUDIANTES),
+        snap => {
+          directEstMap.clear();
+          snap.docs.forEach(d => {
+            const data = d.data() as Estudiante;
+            const nc = (data.num_control || d.id || '').trim();
+            if (!nc) return;
+            directEstMap.set(nc, {
+              ...data,
+              turno: 'MATUTINO',
+              num_control: nc
+            });
+          });
+          directSnapshotReceived = true;
+          if (statsSnapshotReceived) {
+            emitMergedEstudiantes();
+          }
+        },
+        err => {
+          console.warn('Read-only direct estudiantes fallback warn:', err);
+          directSnapshotReceived = true;
+          if (statsSnapshotReceived) {
+            emitMergedEstudiantes();
+          }
+        }
+      )
+    );
+  }
+
+  unsubs.push(
+    onSnapshot(
+      collection(db, COLLECTIONS.ESTADISTICAS_ALUMNOS),
+      snap => {
+        statsEstMap.clear();
+        snap.docs.forEach(d => {
+          const data = d.data() as {
+            num_control?: string;
+            nombre_completo?: string;
+            grupo?: string;
+            tutor_nombre?: string;
+            tutor_parentesco?: 'Padre' | 'Madre' | 'Tutor Legal';
+            tutor_verificado?: boolean;
+            ownerUid?: string;
+          };
+          const nc = (data.num_control || d.id || '').trim();
+          if (!nc) return;
+          statsEstMap.set(nc, {
+            num_control: nc,
+            nombre_completo: data.nombre_completo || `Estudiante (${nc})`,
+            grupo: data.grupo || '1°A',
+            turno: 'MATUTINO',
+            correo_institucional: '',
+            curp: '',
+            ownerUid: data.ownerUid,
+            tutor: {
+              nombre_tutor: data.tutor_nombre || 'No especificado',
+              parentesco: normalizeParentescoEstadistica(data.tutor_parentesco),
+              correo_tutor: '',
+              telefono_tutor: '',
+              verificado: Boolean(data.tutor_verificado)
+            }
+          });
+        });
+        statsSnapshotReceived = true;
+        if (directSnapshotReceived) {
+          emitMergedEstudiantes();
+        }
+      },
+      err => handleListenerErr(COLLECTIONS.ESTADISTICAS_ALUMNOS, err)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      collection(db, COLLECTIONS.EVALUACIONES),
+      snap => {
+        const dict: Record<string, EvaluacionVocacional> = {};
+        snap.docs.forEach(d => {
+          const normalized = normalizeEvaluacionFromFirestore({
+            ...(d.data() as Record<string, unknown>),
+            num_control: (d.data()?.num_control as string) || d.id
+          });
+          if (normalized.num_control) {
+            dict[normalized.num_control] = normalized;
+          }
+        });
+        currentEvals = dict;
+        callbacks.onEvaluaciones(dict);
+        if (statsSnapshotReceived && directSnapshotReceived) {
+          emitMergedEstudiantes();
+        }
+      },
+      err => handleListenerErr(COLLECTIONS.EVALUACIONES, err)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      collection(db, COLLECTIONS.PROGRESOS),
+      snap => {
+        const dict: Record<string, ProgresoVirtual> = {};
+        snap.docs.forEach(d => {
+          const data = d.data() as ProgresoVirtual;
+          const nc = data.num_control || d.id;
+          if (nc) dict[nc] = { ...data, num_control: nc };
+        });
+        currentProgs = dict;
+        callbacks.onProgresos(dict);
+        if (statsSnapshotReceived && directSnapshotReceived) {
+          emitMergedEstudiantes();
+        }
+      },
+      err => handleListenerErr(COLLECTIONS.PROGRESOS, err)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      collection(db, COLLECTIONS.FICHAS),
+      snap => {
+        const dict: Record<string, FichaAcademiaReq> = {};
+        snap.docs.forEach(d => {
+          const data = d.data() as FichaAcademiaReq;
+          const id = data.especialidad_id || d.id;
+          if (id) dict[id] = data;
+        });
+        callbacks.onFichas(dict);
+      },
+      err => handleListenerErr(COLLECTIONS.FICHAS, err)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      doc(db, COLLECTIONS.CONFIGURACION, CONFIG_OFICIO_ID),
+      snap => {
+        callbacks.onOficio(snap.exists() ? (snap.data() as OficioCircular) : null);
+      },
+      err => handleListenerErr(`${COLLECTIONS.CONFIGURACION}/${CONFIG_OFICIO_ID}`, err)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      collection(db, COLLECTIONS.DOCENTES),
+      snap => {
+        const list = snap.docs.map(d => {
+          const data = d.data() as DocenteAutorizado;
+          return {
+            ...data,
+            id: data.id || d.id
+          };
+        });
+        callbacks.onDocentes(list);
+      },
+      err => console.warn('Read-only onSnapshot docentes warn:', err)
+    )
+  );
+
   return () => {
     unsubs.forEach(fn => fn());
   };

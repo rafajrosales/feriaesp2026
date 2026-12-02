@@ -51,12 +51,12 @@ export const StudentProfileBanner: React.FC<StudentProfileBannerProps> = ({
   const totalAvance = Math.min(100, Math.round(progreso.porcentaje_virtual));
 
   return (
-    <div className="bg-white rounded-xl border border-stone-200 p-5 shadow-xs mb-6 space-y-4">
+    <div className="bg-white rounded-xl border border-stone-200 p-3.5 sm:p-5 shadow-xs mb-6 space-y-4">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         {/* Left: Student Identity */}
-        <div className="flex items-start sm:items-center gap-3.5">
+        <div className="flex items-start sm:items-center gap-3">
           <div className="relative shrink-0">
-            <div className="w-12 h-12 rounded-full bg-[#721B32] text-white flex items-center justify-center font-bold text-base shadow-xs shrink-0">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#721B32] text-white flex items-center justify-center font-bold text-base shadow-xs shrink-0">
               {estudiante.nombre_completo.charAt(0)}
             </div>
             {progreso.estatus_fase_virtual === 'COMPLETADO' && (
@@ -66,32 +66,32 @@ export const StudentProfileBanner: React.FC<StudentProfileBannerProps> = ({
             )}
           </div>
 
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
               <span className="text-xs uppercase tracking-wider text-stone-500 font-semibold">Alumno de 1.er Semestre</span>
               <span className="text-stone-300">·</span>
               <span className="text-xs font-mono-code text-stone-600">{estudiante.num_control}</span>
               <span className="text-stone-300">·</span>
-              <span className="text-xs font-semibold text-stone-700">{estudiante.grupo} · Turno Matutino</span>
+              <span className="text-xs font-semibold text-stone-700">{estudiante.grupo} · Matutino</span>
             </div>
 
             <div className="flex items-center gap-2 mt-0.5">
-              <h2 className="text-base sm:text-lg font-bold text-stone-900 leading-tight">
+              <h2 className="text-base sm:text-lg font-bold text-stone-900 leading-tight break-words">
                 {estudiante.nombre_completo}
               </h2>
 
               {/* Student Switcher dropdown button */}
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   onClick={() => setDropdownOpen(!dropdownOpen)}
-                  className="p-1 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-md transition-colors flex items-center gap-0.5 text-xs font-medium"
+                  className="min-w-[36px] min-h-[36px] p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-md transition-colors flex items-center justify-center text-xs font-medium cursor-pointer"
                   title="Cambiar de alumno o registrar nuevo"
                 >
                   <ChevronDown className="w-4 h-4" />
                 </button>
 
                 {dropdownOpen && (
-                  <div className="absolute left-0 mt-1.5 w-72 bg-white rounded-xl border border-stone-200 shadow-xl z-30 p-1.5 text-xs">
+                  <div className="fixed sm:absolute left-4 right-4 sm:left-0 sm:right-auto mt-1.5 sm:w-72 w-auto max-w-[calc(100vw-2rem)] bg-white rounded-xl border border-stone-200 shadow-xl z-30 p-1.5 text-xs">
                     <div className="px-2 py-1 text-[10px] uppercase tracking-wider font-semibold text-stone-400">
                       Seleccionar Alumno en Sesión
                     </div>
@@ -185,7 +185,7 @@ export const StudentProfileBanner: React.FC<StudentProfileBannerProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setModalSelfRegOpen(true)}
-              className="px-3 py-2 rounded-lg text-xs font-semibold bg-white text-stone-700 border border-stone-300 hover:bg-stone-50 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              className="min-h-[44px] sm:min-h-0 px-3 py-2 rounded-lg text-xs font-semibold bg-white text-stone-700 border border-stone-300 hover:bg-stone-50 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
               title="Registrar a otro compañero o nuevo alumno"
             >
               <UserPlus className="w-3.5 h-3.5 text-[#721B32]" />
@@ -194,7 +194,7 @@ export const StudentProfileBanner: React.FC<StudentProfileBannerProps> = ({
 
             <button
               onClick={onVerPaseQR}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shadow-2xs cursor-pointer ${
+              className={`min-h-[44px] sm:min-h-0 px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shadow-2xs cursor-pointer ${
                 progreso.estatus_fase_virtual === 'COMPLETADO'
                   ? 'bg-[#721B32] text-white hover:bg-[#5b1528]'
                   : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
@@ -207,7 +207,7 @@ export const StudentProfileBanner: React.FC<StudentProfileBannerProps> = ({
             {onCerrarSesion && (
               <button
                 onClick={onCerrarSesion}
-                className="px-3 py-2 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                className="min-h-[44px] sm:min-h-0 px-3 py-2 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
                 title="Cerrar la sesión actual"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -257,7 +257,7 @@ export const StudentProfileBanner: React.FC<StudentProfileBannerProps> = ({
 
         <button
           onClick={() => setModalTutorSignOpen(true)}
-          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap shadow-2xs ${
+          className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap shadow-2xs cursor-pointer ${
             isTutorVerificado
               ? 'bg-white text-emerald-800 border border-emerald-300 hover:bg-emerald-100'
               : 'bg-amber-700 hover:bg-amber-800 text-white'

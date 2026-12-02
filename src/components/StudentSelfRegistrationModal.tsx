@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { Estudiante, TutorLegal, GRUPOS_PRIMER_SEMESTRE } from '../types';
 import { registrarNuevoEstudiante, validarCURP } from '../services/storage';
-import { cloudCheckCurpAvailable, cloudCheckNumControlAvailable, hasVerifiedFirebaseUser } from '../services/firebase';
+import {
+  cloudCheckCurpAvailable,
+  cloudCheckNumControlAvailable,
+  formatFirebaseErrorForUser,
+  hasVerifiedFirebaseUser
+} from '../services/firebase';
 import { UserPlus, Mail, Phone, Check, X, Shield, ArrowRight, ArrowLeft, Loader2 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -125,7 +130,11 @@ export const StudentSelfRegistrationModal: React.FC<StudentSelfRegistrationModal
     try {
       const result = await registrarNuevoEstudiante(nuevoEstudiante);
       if (!result.success) {
-        setErrorMsg(result.error || 'Error al registrar alumno en Firebase.');
+        setErrorMsg(
+          result.error
+            ? formatFirebaseErrorForUser(result.error).message
+            : 'Error al registrar alumno en Firebase.'
+        );
         return;
       }
 
@@ -141,6 +150,8 @@ export const StudentSelfRegistrationModal: React.FC<StudentSelfRegistrationModal
 
       onStudentRegistered(result.estudiante || nuevoEstudiante);
       onClose();
+    } catch (err: unknown) {
+      setErrorMsg(formatFirebaseErrorForUser(err).message);
     } finally {
       setSubmitting(false);
     }

@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Estudiante } from '../types';
 import { verificarYFirmarTutor } from '../services/storage';
+import { formatFirebaseErrorForUser } from '../services/firebase';
 import { ShieldCheck, Mail, Check, X, RotateCcw, AlertCircle, Loader2 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -54,15 +55,28 @@ export const TutorSignatureModal: React.FC<TutorSignatureModalProps> = ({
 
   if (!isOpen) return null;
 
+  const getCanvasCoordinates = (
+    e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>,
+    canvas: HTMLCanvasElement
+  ) => {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
+    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    return {
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY
+    };
+  };
+
   const startDrawing = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const rect = canvas.getBoundingClientRect();
-    const x = 'touches' in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
-    const y = 'touches' in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
+    const { x, y } = getCanvasCoordinates(e, canvas);
 
     ctx.beginPath();
     ctx.moveTo(x, y);
@@ -77,9 +91,7 @@ export const TutorSignatureModal: React.FC<TutorSignatureModalProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const rect = canvas.getBoundingClientRect();
-    const x = 'touches' in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
-    const y = 'touches' in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
+    const { x, y } = getCanvasCoordinates(e, canvas);
 
     ctx.lineTo(x, y);
     ctx.stroke();
@@ -146,7 +158,7 @@ export const TutorSignatureModal: React.FC<TutorSignatureModalProps> = ({
     try {
       const res = await verificarYFirmarTutor(estudiante.num_control, firmaFinal, correoTutor);
       if (!res.success || !res.estudiante) {
-        setErrorMsg(res.error || 'No se pudo guardar la firma en Firebase.');
+        setErrorMsg(res.error ? formatFirebaseErrorForUser(res.error).message : 'No se pudo guardar la firma en Firebase.');
         return;
       }
 
@@ -161,6 +173,8 @@ export const TutorSignatureModal: React.FC<TutorSignatureModalProps> = ({
       }
       onSignatureSuccess(res.estudiante);
       onClose();
+    } catch (err: unknown) {
+      setErrorMsg(formatFirebaseErrorForUser(err).message);
     } finally {
       setSaving(false);
     }
@@ -198,7 +212,7 @@ export const TutorSignatureModal: React.FC<TutorSignatureModalProps> = ({
             Para que la Constancia / Pase Digital QR sea válida e imprimible, el padre, madre o tutor debe autorizar con su correo verificado y firmar la conformidad institucional en Firebase.
           </div>
 
-          <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 grid grid-cols-2 gap-2 text-stone-700 text-xs">
+          <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 grid grid-cols-1 sm:grid-cols-2 gap-2 text-stone-700 text-xs">
             <div>
               <span className="text-[10px] uppercase text-stone-400 font-bold block">Alumno:</span>
               <span className="font-bold text-stone-900 truncate block">{estudiante.nombre_completo}</span>
@@ -275,13 +289,13 @@ export const TutorSignatureModal: React.FC<TutorSignatureModalProps> = ({
           </div>
 
           <div className="space-y-2 pt-2 border-t border-stone-200">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <span className="font-bold text-stone-800">Método de Firma Digital:</span>
-              <div className="flex items-center gap-1 bg-stone-100 p-0.5 rounded-lg border border-stone-200">
+              <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-stone-100 p-1 rounded-lg border border-stone-200">
                 <button
                   type="button"
                   onClick={() => setMetodoFirma('trazado')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors ${
+                  className={`min-h-[40px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
                     metodoFirma === 'trazado' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-600'
                   }`}
                 >
@@ -290,7 +304,7 @@ export const TutorSignatureModal: React.FC<TutorSignatureModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setMetodoFirma('codigo')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors ${
+                  className={`min-h-[40px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
                     metodoFirma === 'codigo' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-600'
                   }`}
                 >
@@ -337,19 +351,20 @@ export const TutorSignatureModal: React.FC<TutorSignatureModalProps> = ({
                 <p className="text-stone-600 text-[11px]">
                   Enviamos un enlace y clave de 6 dígitos a <strong>{correoTutor || 'tu correo'}</strong> para verificar tu identidad:
                 </p>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <input
                     type="text"
+                    inputMode="numeric"
                     maxLength={6}
                     value={codigoIngresado}
                     onChange={e => setCodigoIngresado(e.target.value)}
                     placeholder="Código de 6 dígitos (ej. 721026)"
-                    className="flex-1 p-2 border border-stone-300 rounded-lg bg-white font-mono-code text-center font-bold text-sm tracking-widest"
+                    className="flex-1 p-2.5 sm:p-2 border border-stone-300 rounded-lg bg-white font-mono-code text-center font-bold text-base sm:text-sm tracking-widest"
                   />
                   <button
                     type="button"
                     onClick={handleSimulateSendCode}
-                    className="px-3 py-2 bg-stone-200 hover:bg-stone-300 text-stone-800 rounded-lg font-semibold text-xs whitespace-nowrap"
+                    className="min-h-[44px] sm:min-h-0 px-3 py-2 bg-stone-200 hover:bg-stone-300 text-stone-800 rounded-lg font-semibold text-xs whitespace-nowrap cursor-pointer"
                   >
                     {codigoEnviado ? 'Reenviar Código' : 'Simular Envío'}
                   </button>
